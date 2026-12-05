@@ -1,35 +1,27 @@
-# 部署步骤：Uniswap V4 Swap 监听
+# 部署步骤：Uniswap V4 双链套利
 
-这个案例走 Reactive 的「三步走」：**源链触发 → 订阅监听 → 目标链回调**。
+两条链（Sepolia / Unichain Sepolia）各建一套 token + V4 池 + 回调；Lasna 上的 Reactive 同时监听两条链的 `Swap` 价格与回调状态，出现价差时建单并触发两条链分别买入/卖出。
 
-## 三步走概览
+## 拓扑
 
-| 步 | 链 | 合约 | 干什么 |
-|---|---|---|---|
-| 源链触发 | Ethereum Sepolia | `DemoPool` + PoolManager | 建 demo token → 建 V4 池 → 加流动性 → swap 触发 `Swap` 事件 |
-| 订阅监听 | Lasna | `UniswapReactive` | 订阅 PoolManager 的 `Swap`，按 PoolId 过滤、按价格阈值触发 |
-| 目标链回调 | Unichain Sepolia | `UniswapCallback` | 校验来源，记录回调 |
-
-一次完整的 swap 会产生**三笔交易**：
-
-```
-① Sepolia  swap 交易（DemoPool.swap → PoolManager emit Swap）
-② Lasna    reactive 交易（验证者发到 0x8888，内部调 react()）
-③ Unichain Sepolia 回调交易（Callback Proxy 调 onEvent()）
-```
+| 链 | 合约 | 干什么 |
+|---|---|---|
+| Sepolia (11155111) | `DemoPool` + PoolManager + `UniswapCallback` | 建池加流动性；swap 制造价差；回调执行买入/卖出 |
+| Unichain Sepolia (1301) | `DemoPool` + PoolManager + `UniswapCallback` | 同上 |
+| Lasna | `UniswapReactive` | 监听两条链 Swap、价差触发、镜像订单状态 |
 
 ## 前置条件
 
-1. 一个测试专用钱包（同一私钥地址在三链都有余额）。
+1. 测试专用钱包（同一私钥在三链都有余额）。
 2. 三链余额：
 
-| 链 | 币 | 用途 | 默认所需 |
-|---|---|---|---|
-| Sepolia | ETH | DemoPool 部署 + swap gas | 少量 |
-| Lasna | lREACT | Reactive 部署（`REACTIVE_FUND=0.5`）+ react() 扣费 | 0.5+ |
-| Unichain Sepolia | ETH | Callback 部署（`CALLBACK_FUND=0.02`）+ 回调扣费 | 0.02+ |
+| 链 | 币 | 用途 |
+|---|---|---|
+| Sepolia | ETH | DemoPool + Callback 部署 + swap gas |
+| Unichain Sepolia | ETH | DemoPool + Callback 部署 + swap gas |
+| Lasna | lREACT | Reactive 部署（`REACTIVE_FUND=2 lREACT`）+ react() 扣费 |
 
-余额不足会报 `OutOfFunds`。可以降 `REACTIVE_FUND`/`CALLBACK_FUND`，或充值。
+> lREACT 要给够（默认 2），因为 reactive 有 12 个订阅（2 Swap + 10 callback 事件）+ react() 扣费。余额不足时订阅会被暂停、事件不再投递。充值后可调 `recover()` 恢复。
 
 3. 配置 `.env`：
 
@@ -38,122 +30,137 @@ cp .env.example .env   # 填 PRIVATE_KEY
 set -a; source .env; set +a
 ```
 
-## 部署步骤（7 步）
+## 部署步骤
 
-### ① Sepolia：建 DemoPool
+单链脚本（①-③、⑤、⑦）用 `CHAIN=SEPOLIA` / `CHAIN=UNICHAIN` 区分目标链。两条链先各跑 ①-③，再 ④-⑥，最后 ⑦ 制造价差。
 
-```bash
-forge script script/DeployUniswap.s.sol:DeployPool \
-  --rpc-url $SEPOLIA_RPC_URL --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
-```
+> 顺序很重要：④ 部署 reactive 依赖 ① 产出的 poolId；⑤ 部署 callback 依赖 ④ 产出的 REACTIVE_ADDR（callback 的 `_CALLBACK_SENDER` 是部署时写死的 reactive 地址）。
 
-输出里会打印 `POOL_ID`、`POOL_ADDR`、`TOKEN0`、`TOKEN1`。**把 `POOL_ID` 和 `POOL_ADDR` 填回 `.env`** 并重新 source。
-
-> DemoPool 内部会 `new` 两个 DemoToken 并 mint 到自己账上，所以每次部署 POOL_ID 都不同。
-
-### ② Sepolia：初始化池子
+### ① 两条链：建 DemoPool
 
 ```bash
-forge script script/DeployUniswap.s.sol:InitPool \
-  --rpc-url $SEPOLIA_RPC_URL --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
+CHAIN=SEPOLIA  forge script script/DeployUniswap.s.sol:DeployPool --rpc-url $SEPOLIA_RPC_URL  --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
+CHAIN=UNICHAIN forge script script/DeployUniswap.s.sol:DeployPool --rpc-url $UNICHAIN_RPC_URL --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
 ```
 
-默认初始价格 `SQRT_PRICE_X96 = 2^96`（价格 = 1）。同时 `approve` PoolManager（结算需要）。
+分别把输出 `POOL_ADDR` / `POOL_ID` 填回 `SEPOLIA_POOL_ADDR` / `SEPOLIA_POOL_ID` 和 `UNICHAIN_POOL_ADDR` / `UNICHAIN_POOL_ID`，重新 source。
 
-### ③ Sepolia：全区间注入流动性
+### ② 两条链：初始化池子（初始价格=1）
 
 ```bash
-forge script script/DeployUniswap.s.sol:AddLiquidity \
-  --rpc-url $SEPOLIA_RPC_URL --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
+CHAIN=SEPOLIA  forge script script/DeployUniswap.s.sol:InitPool --rpc-url $SEPOLIA_RPC_URL  --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
+CHAIN=UNICHAIN forge script script/DeployUniswap.s.sol:InitPool --rpc-url $UNICHAIN_RPC_URL --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
 ```
 
-默认全区间（tickSpacing=60 的 [-887220, 887220]）、`LIQUIDITY=1e18`。
+> 若报 `0x7983c051`（PoolAlreadyInitialized），说明已初始化过，跳过即可。
 
-### ④ Lasna：部署 Reactive（订阅监听）
+### ③ 两条链：全区间加流动性（swap 前必须成功）
 
 ```bash
-forge script script/DeployUniswap.s.sol:DeployReactive \
-  --rpc-url $LASNA_RPC_URL --private-key $PRIVATE_KEY --broadcast
+CHAIN=SEPOLIA  forge script script/DeployUniswap.s.sol:AddLiquidity --rpc-url $SEPOLIA_RPC_URL  --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
+CHAIN=UNICHAIN forge script script/DeployUniswap.s.sol:AddLiquidity --rpc-url $UNICHAIN_RPC_URL --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
 ```
 
-订阅 PoolManager 的 `Swap`（Sepolia），按 `POOL_ID` 过滤。**把 `REACTIVE_ADDR` 填回 `.env`**。
+> 没加流动性就 swap 会 revert（空池），不会有 Swap 事件。
 
-### ⑤ Unichain Sepolia：部署回调
+### ④ Lasna：部署 Reactive（监听两条链 Swap，按 poolId 精确订阅）
 
 ```bash
-forge script script/DeployUniswap.s.sol:DeployCallback \
-  --rpc-url $UNICHAIN_RPC_URL --private-key $PRIVATE_KEY --broadcast
+forge script script/DeployUniswap.s.sol:DeployReactive --rpc-url $LASNA_RPC_URL --private-key $PRIVATE_KEY --broadcast
+# → REACTIVE_ADDR 填回 .env，重新 source
 ```
 
-**把 `CALLBACK_ADDR` 填回 `.env`**。
-
-### ⑥ Lasna：绑定回调地址
+### ⑤ 两条链：部署回调（依赖 ④ 的 REACTIVE_ADDR）
 
 ```bash
-forge script script/DeployUniswap.s.sol:SetRecipient \
-  --rpc-url $LASNA_RPC_URL --private-key $PRIVATE_KEY --broadcast
+CHAIN=SEPOLIA  forge script script/DeployUniswap.s.sol:DeployCallback --rpc-url $SEPOLIA_RPC_URL  --private-key $PRIVATE_KEY --broadcast
+CHAIN=UNICHAIN forge script script/DeployUniswap.s.sol:DeployCallback --rpc-url $UNICHAIN_RPC_URL --private-key $PRIVATE_KEY --broadcast
+# → 分别填回 SEPOLIA_CALLBACK_ADDR / UNICHAIN_CALLBACK_ADDR
 ```
 
-把 `CALLBACK_ADDR` 告诉 Reactive 合约（`recipient`）。
+> ⚠️ **如果重新部署了 reactive（REACTIVE_ADDR 变了），必须重新部署 callback**——callback 的 `_CALLBACK_SENDER` 是部署时写死的 reactive 地址，新 reactive 发来的 execute 会被旧 callback 拒绝（`CallbackNotAuthorized`）。
 
-### ⑦ Sepolia：swap 触发价格波动
+### ⑥ Lasna：绑定两条链回调并订阅状态事件
 
 ```bash
-forge script script/DeployUniswap.s.sol:Swap \
-  --rpc-url $SEPOLIA_RPC_URL --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
+forge script script/DeployUniswap.s.sol:SetCallback --rpc-url $LASNA_RPC_URL --private-key $PRIVATE_KEY --broadcast
 ```
 
-默认 `zeroForOne=true`、精确输入 `-0.1 ether`、价格下限 `MIN_SQRT_PRICE + 1`。
+### ⑦ 两条链各 swap 一次，制造价差
+
+> 关键：Reactive 只有在**两条链都收到过 `Swap` 事件**后才会比较价格。建池/加流动性不发 `Swap` 事件，所以必须两条链各 swap 一次；第二次 swap 到达时，两条链价格都已记录，若价格不同即触发。
+
+```bash
+CHAIN=UNICHAIN AMOUNT_SPECIFIED=-100000000000000000 \
+  forge script script/DeployUniswap.s.sol:Swap --rpc-url $UNICHAIN_RPC_URL --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
+
+CHAIN=SEPOLIA AMOUNT_SPECIFIED=-500000000000000000 \
+  forge script script/DeployUniswap.s.sol:Swap --rpc-url $SEPOLIA_RPC_URL --private-key $PRIVATE_KEY --broadcast --gas-estimate-multiplier 500
+```
 
 ## 验证（等 10–60 秒后）
 
-### 回调是否到账（最关键的证据）
+### 1. 两条链价格（都应非 0）
 
 ```bash
-cast call -r $UNICHAIN_RPC_URL $CALLBACK_ADDR 'count()(uint256)'
-# 返回 1 = 三步走跑通
+cast call -r $LASNA_RPC_URL $REACTIVE_ADDR 'lastChainASqrtPriceX96()(uint256)'
+cast call -r $LASNA_RPC_URL $REACTIVE_ADDR 'lastChainBSqrtPriceX96()(uint256)'
 ```
 
-### 三笔交易 hash 怎么找
-
-**① 源链 swap（Sepolia）**：上面 ⑦ 广播输出的 `Hash`，或：
+### 2. 建单 + 订单状态
 
 ```bash
-cast logs -r $SEPOLIA_RPC_URL --address $POOL_MANAGER \
-  "Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)" \
-  --from-block <起始块> --to-block <当前块>
-# topic1 是 POOL_ID 的那条，transactionHash 就是 swap 交易
+cast call -r $LASNA_RPC_URL $REACTIVE_ADDR 'nextOrderId()(uint256)'   # ≥ 1
+cast call -r $LASNA_RPC_URL $REACTIVE_ADDR 'tradeOrders(uint256)(uint256,uint8,uint256,uint256,uint256,uint256,uint256,uint256)' 1
+# 8 个值：id, status, chainA价格, chainA流动性, chainA时间戳, chainB价格, chainB流动性, chainB时间戳
+# status: 0=Active, 1=Paused, 2=Executed, 3=Terminated
 ```
 
-**② react()（Lasna）**：查 Reactive 的 `lastTxHash()`（存的是源链 tx hash，不是 react 交易本身）：
+### 3. 闭环确认（回调执行 → reactive 镜像）
 
 ```bash
-cast call -r $LASNA_RPC_URL $REACTIVE_ADDR 'lastTxHash()(uint256)'
+cast call -r $LASNA_RPC_URL $REACTIVE_ADDR 'executedCount()(uint256)'   # = 2（两链各确认一次）
+cast call -r $SEPOLIA_RPC_URL  $SEPOLIA_CALLBACK_ADDR  'lastExecutedOrderId()(uint256)'
+cast call -r $UNICHAIN_RPC_URL $UNICHAIN_CALLBACK_ADDR 'lastExecutedOrderId()(uint256)'
 ```
 
-要拿 react() 这笔 Lasna 交易的 hash，去 https://lasna.reactscan.net/address/$REACTIVE_ADDR 看事件（`Seen`/`CallbackRequested`）的 `transactionHash`，或用 `cast run` 追踪。
-
-**③ 回调（Unichain Sepolia）**：查 Callback 的 `Handled` 事件：
+### 4. 买卖方向（便宜链买、贵链卖）
 
 ```bash
-cast logs -r $UNICHAIN_RPC_URL --address $CALLBACK_ADDR \
-  "Handled(address,uint256,uint256,uint256,uint256)" \
-  --from-block <起始块> --to-block <当前块>
+cast call -r $SEPOLIA_RPC_URL  $SEPOLIA_CALLBACK_ADDR  'lastIsBuy()(bool)'
+cast call -r $UNICHAIN_RPC_URL $UNICHAIN_CALLBACK_ADDR 'lastIsBuy()(bool)'
+```
+
+### 5. react 观测（诊断用）
+
+```bash
+cast call -r $LASNA_RPC_URL $REACTIVE_ADDR 'lastReactBlockNumber()(uint256)'   # >0 表示 react 被调
+cast call -r $LASNA_RPC_URL $REACTIVE_ADDR 'lastReactChainId()(uint256)'
+cast call -r $LASNA_RPC_URL $REACTIVE_ADDR 'lastReactTopic1()(uint256)'        # 应等于你的 poolId
 ```
 
 ## 常见问题
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| ④⑤ 报 `OutOfFunds` | Lasna/Unichain 余额不足 | 充值，或降 `REACTIVE_FUND`/`CALLBACK_FUND` |
-| ①-③ 报 OOG | Sepolia gas 估算问题 | 加 `--gas-estimate-multiplier 500`（已包含） |
-| ⑦ 后 `count()` 一直是 0 | PoolId 不匹配 / 阈值太高 / recipient 没设 | 核对 `POOL_ID`、`PRICE_THRESHOLD=0`、⑥ 是否执行 |
-| ③ 加流动性 revert | 版本/结算接口问题 | 本项目已适配新版 v4-core（`sync`→`transfer`→`settle()`） |
+| ④ 报 `OutOfFunds` | Lasna lREACT 不足 | 充值后调 `recover()`，或重新部署时提高 `REACTIVE_FUND` |
+| 价格一直是 0 | 订阅被暂停（lREACT 耗尽） | 查 `lastReactBlockNumber`（0 表示没收到事件）；充值 + `recover()` |
+| 建单但回调没触发 | callback 的 `_CALLBACK_SENDER` 是旧 reactive 地址 | 重新部署 callback（⑤）再 ⑥ |
+| swap 没发出 Swap 事件 | 没加流动性 / swap revert | 先跑 ③，用 `-vvvv` 看 revert 原因 |
+| 加流动性 revert | v4-core 版本结算接口 | 本项目已适配 `sync`→`transfer`→`settle()` |
 
-## 本地测试（不上链）
+## 余额不足恢复（不用重新部署）
+
+reactive 余额不足导致订阅暂停时，充值并调 `recover()`（还债 + 重新按 poolId 精确订阅）：
 
 ```bash
-forge test -vv
+cast send -r $LASNA_RPC_URL $REACTIVE_ADDR 'recover()' --value 2000000000000000000 --private-key $PRIVATE_KEY
 ```
 
-三个测试分别 fork Sepolia / Lasna / Unichain Sepolia，验证完整流程和合约参数，无需真实资金。
+## 本地测试
+
+```bash
+forge test   # 20 个测试（19 单元 + 1 fork）
+```
+
+`DemoPool.t.sol` 是 fork Sepolia，需本机能连 RPC。
