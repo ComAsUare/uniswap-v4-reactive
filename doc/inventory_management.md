@@ -1,3 +1,5 @@
+> [English](inventory_management.en.md) | 中文
+
 # inventory 管理（双边库存与再平衡）
 
 > 姊妹篇：[arbitrage_threshold.md](arbitrage_threshold.md)（何时触发）。本文回答「**买多少、库存怎么管、何时再平衡**」。
@@ -79,7 +81,7 @@ batch = max(缺口 × ratio, batch_min)
 
 | 参数 | 简化值 |
 |---|---|
-| 最优规模 | 固定量（`cap_trade = 0.1 枚 token`），`Δx*` 后续接入 |
-| 安全线 | 固定（`safety = 0.5 × 初始库存`） |
+| 最优规模 | 固定量（`cap_trade = 10 枚 token`），`Δx*` 后续接入 |
+| 安全线 | 固定（`safety = 10 枚 token`） |
 | 再平衡 `ratio` | 1.0（一次回满） |
 | `bridgeFee` | 0 |

@@ -28,6 +28,41 @@ contract MockERC20 {
     }
 }
 
+/// 最小 PoolManager mock：unlock 回调 unlockCallback，swap 返回 delta=0，settle/take no-op。
+/// 这样 execute 能走完整条路径（swap→settle→置 Executed），用于测 orderId 防重放。
+contract MockPM {
+    struct PoolKey {
+        address currency0;
+        address currency1;
+        uint24 fee;
+        int24 tickSpacing;
+        address hooks;
+    }
+    struct SwapParams {
+        bool zeroForOne;
+        int256 amountSpecified;
+        uint160 sqrtPriceLimitX96;
+    }
+
+    function unlock(bytes calldata data) external returns (bytes memory) {
+        (bool ok, bytes memory ret) = msg.sender.call(abi.encodeWithSignature("unlockCallback(bytes)", data));
+        require(ok, "unlockCallback failed");
+        return ret;
+    }
+
+    function swap(PoolKey calldata, SwapParams calldata, bytes calldata) external pure returns (int256) {
+        return int256(0);
+    }
+
+    function sync(address) external {}
+
+    function settle() external payable returns (uint256) {
+        return 0;
+    }
+
+    function take(address, address, uint256) external {}
+}
+
 contract UniswapCallbackTest is Test {
     address constant PROXY = 0x775c9B990ADe401060B78D0e98684eEf8d2466C1;
     address constant REACTIVE = address(0x1234);
@@ -40,6 +75,8 @@ contract UniswapCallbackTest is Test {
     function setUp() public {
         token0 = new MockERC20();
         token1 = new MockERC20();
+        MockPM mockPm = new MockPM();
+        vm.etch(PM, address(mockPm).code);
         c = new UniswapCallback(IPayable(payable(PROXY)), REACTIVE, PM, address(token0), address(token1), 3000, 60);
     }
 
@@ -89,5 +126,32 @@ contract UniswapCallbackTest is Test {
         vm.prank(PROXY);
         vm.expectRevert("insufficient inventory");
         c.execute(REACTIVE, 5, true, 1 ether, 0); // 无库存
+    }
+
+    function test_execute_replay() public {
+        token0.mint(address(c), 100 ether);
+        token1.mint(address(c), 100 ether);
+
+        vm.prank(PROXY);
+        c.execute(REACTIVE, 5, true, 1 ether, 0); // 第一次成功
+        assertEq(_status(5), uint256(ITradeOrder.OrderStatus.Executed));
+        assertTrue(c.executedOrders(5, true), "executedOrders should be set");
+
+        vm.prank(PROXY);
+        vm.expectRevert("replay");
+        c.execute(REACTIVE, 5, true, 1 ether, 0); // 同 orderId 同方向重放 → 拒绝
+    }
+
+    function test_execute_reverse_not_replay() public {
+        token0.mint(address(c), 100 ether);
+        token1.mint(address(c), 100 ether);
+
+        vm.prank(PROXY);
+        c.execute(REACTIVE, 5, false, 1 ether, 0); // 卖腿成功
+        assertTrue(c.executedOrders(5, false));
+
+        vm.prank(PROXY);
+        c.execute(REACTIVE, 5, true, 1 ether, 0); // 同 orderId 反方向（买）→ 不应被误判成重放
+        assertTrue(c.executedOrders(5, true));
     }
 }

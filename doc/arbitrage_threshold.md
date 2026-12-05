@@ -1,3 +1,5 @@
+> [English](arbitrage_threshold.en.md) | 中文
+
 # 套利阈值计算模型
 
 三层设计：①文档（本文，完整成本模型）②链下脚本（实时抓 gas 算成本）③Reactive 合约（O(1) 价差判定）。
@@ -168,7 +170,7 @@ spreadBps = |priceX192_A - priceX192_B| × 10000 / min(priceX192_A, priceX192_B)
 | `reactPrice_R` | 固定比例 |
 | `p_success` | 0.9 |
 | `bridgeFee` | 0（无桥） |
-| `Q` | 0.1 枚 token（固定） |
+| `Q` | 10 枚 token（固定，= `capTrade`） |
 | `Π_min` | 0 |
 | `C_subscription_per_tx` | 0 |
 | `buffer_inventory` | 0（方便测试触发） |

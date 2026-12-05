@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>uniswap-v4-reactive · 文档 Docs</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.65;
+    color: #1f2328;
+    background: #ffffff;
+    max-width: 940px;
+    margin: 0 auto;
+    padding: 24px 20px 64px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-bottom: 16px;
+    border-bottom: 1px solid #d0d7de;
+    margin-bottom: 20px;
+  }
+  h1 { font-size: 1.5rem; margin: 0; }
+  button#lang-toggle {
+    font-size: 0.95rem;
+    padding: 8px 18px;
+    border: 1px solid #d0d7de;
+    border-radius: 999px;
+    background: #f6f8fa;
+    color: #24292f;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  button#lang-toggle:hover { background: #eaeef2; }
+  nav { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  nav a {
+    text-decoration: none;
+    color: #0969da;
+    font-size: 0.9rem;
+    padding: 4px 10px;
+    border: 1px solid #d0d7de;
+    border-radius: 999px;
+  }
+  nav a:hover { background: #f6f8fa; }
+  h2 {
+    border-bottom: 1px solid #d0d7de;
+    padding-bottom: 8px;
+    margin-top: 48px;
+    font-size: 1.35rem;
+  }
+  h3 { margin-top: 30px; font-size: 1.1rem; }
+  h4 { margin-top: 24px; font-size: 1rem; }
+  pre {
+    background: #f6f8fa;
+    padding: 14px 16px;
+    border-radius: 6px;
+    overflow-x: auto;
+    line-height: 1.5;
+  }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 0.88em;
+    background: #f6f8fa;
+    padding: 2px 5px;
+    border-radius: 4px;
+  }
+  pre code { background: none; padding: 0; font-size: 0.9em; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 0.92rem; }
+  th, td { border: 1px solid #d0d7de; padding: 7px 12px; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; font-weight: 600; }
+  blockquote {
+    border-left: 4px solid #d0d7de;
+    margin: 16px 0;
+    padding: 4px 16px;
+    color: #57606a;
+  }
+  /* language toggling */
+  .zh { display: block; }
+  .en { display: none; }
+  html.en .zh { display: none; }
+  html.en .en { display: block; }
+
+  @media (prefers-color-scheme: dark) {
+    body { background: #0d1117; color: #c9d1d9; }
+    pre, code, th { background: #161b22; }
+    th, td, h2, header, blockquote { border-color: #30363d; }
+    blockquote { color: #8b949e; }
+    a, nav a { color: #58a6ff; }
+    button#lang-toggle { background: #161b22; color: #c9d1d9; border-color: #30363d; }
+    button#lang-toggle:hover { background: #21262d; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>uniswap-v4-reactive</h1>
+  <button id="lang-toggle" type="button">English</button>
+</header>
+
+<nav>
+  <a href="#arbitrage-threshold"><span class="zh">套利阈值</span><span class="en">Arbitrage threshold</span></a>
+  <a href="#inventory-management"><span class="zh">库存管理</span><span class="en">Inventory management</span></a>
+  <a href="#idempotency"><span class="zh">幂等防护</span><span class="en">Idempotency</span></a>
+  <a href="#single-leg-recovery"><span class="zh">单边恢复</span><span class="en">Single-leg recovery</span></a>
+</nav>
+
+<!-- ============ arbitrage_threshold ============ -->
+<section id="arbitrage-threshold">
+
+  <div class="zh">
+    <h2>套利阈值计算模型</h2>
+    <p>三层设计：①文档（本文，完整成本模型）②链下脚本（实时抓 gas 算成本）③Reactive 合约（O(1) 价差判定）。</p>
+
+    <h3>一、完整套利通路与成本对照</h3>
+    <p>一轮套利（从订阅到闭环）的实际步骤与成本项：</p>
+    <table>
+      <thead><tr><th>#</th><th>步骤</th><th>成本项</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>12 个 <code>subscribe</code>（2 Swap + 10 callback 事件）</td><td>订阅费（一次性/周期，均摊到每笔）</td></tr>
+        <tr><td>2</td><td>链 A Swap → react() 记价格</td><td><code>C_reactive</code></td></tr>
+        <tr><td>3</td><td>链 B Swap → react() 记价格 + 触发（<code>requestCallback</code>×2，gas 最贵）</td><td><code>C_reactive</code></td></tr>
+        <tr><td>4</td><td>Callback Proxy 在链 A 执行买入</td><td><code>C_callback</code> + <code>C_gas_A</code></td></tr>
+        <tr><td>5</td><td>Callback Proxy 在链 B 执行卖出</td><td><code>C_callback</code> + <code>C_gas_B</code></td></tr>
+        <tr><td>6</td><td>链 A 发 <code>OrderExecuted</code> → react() 闭环镜像</td><td><code>C_reactive</code></td></tr>
+        <tr><td>7</td><td>链 B 发 <code>OrderExecuted</code> → react() 闭环镜像</td><td><code>C_reactive</code></td></tr>
+        <tr><td>8</td><td>跨链再平衡（每 N 笔一次）</td><td><code>C_bridge_per_tx</code></td></tr>
+        <tr><td>9</td><td>风险缓冲</td><td><code>C_risk</code></td></tr>
+      </tbody>
+    </table>
+    <p>关键结论：</p>
+    <ul>
+      <li><strong>react() 次数 <code>N_react</code> ≥ 4</strong>（2 价格信号 + 2 闭环确认），保守取 5~6。</li>
+      <li><strong>callback 次数 = 2</strong>（两条链各一次买入/卖出）。</li>
+      <li><strong>订阅费需均摊</strong>（即使订阅本身不直接计费，也决定了 react 会被哪些事件触发）。</li>
+    </ul>
+
+    <h3>二、链下脚本计算模型（统一折成计价单位）</h3>
+    <p>假设套利路径：链 A 买入 Δx，链 B 卖出 Δx（反向则互换 A/B）。</p>
+
+    <h4>输入变量（链下实时抓取）</h4>
+    <table>
+      <thead><tr><th>变量</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td><code>baseFee_A</code>、<code>priorityFee_A</code></td><td>Sepolia（EIP-1559）的 baseFee 和 priorityFee</td></tr>
+        <tr><td><code>baseFee_B</code>、<code>priorityFee_B</code></td><td>Unichain Sepolia（OP Stack）的 baseFee 和 priorityFee</td></tr>
+        <tr><td><code>l1DataFee_B</code></td><td>Unichain 的 L1 数据费（GasPriceOracle <code>0x4200...000F</code> 的 <code>getL1Fee</code>）</td></tr>
+        <tr><td><code>gasprice_R</code>、<code>basefee_R</code></td><td>Reactive 网络的 <code>tx.gasprice</code> 与 <code>block.basefee</code></td></tr>
+        <tr><td><code>reactPrice_R</code></td><td>lREACT 折算到计价单位的价格</td></tr>
+        <tr><td><code>coeff_R</code>、<code>extraGas_R</code></td><td>Reactive 系统合约的 <code>_gasPriceCoeffPer1000 / 1000</code> 与 <code>_extraGas</code></td></tr>
+        <tr><td><code>coeff_cb</code>、<code>extraGas_cb</code></td><td>各链 callback proxy 的定价系数与附加 gas（无默认值，需从 proxy 读）</td></tr>
+        <tr><td><code>gasUsed_swap</code></td><td>callback 执行 V4 swap 的 gas（proxy 转发 + unlock/结算/swap，保守 220000）</td></tr>
+        <tr><td><code>gasUsed_react</code></td><td>react() 执行的 gas（触发那次最贵，需 &lt; 900000 上限）</td></tr>
+        <tr><td><code>gasUsed_cb</code></td><td>callback proxy 投递的 gas</td></tr>
+        <tr><td><code>fee_A</code>、<code>fee_B</code></td><td>两池费率（pips，10^-6；fee=3000 即 0.3% = 30 bps）</td></tr>
+        <tr><td><code>bridgeFee</code>、<code>bridgeGas_src</code>、<code>bridgeGas_dst</code></td><td>跨链桥费与桥接 gas</td></tr>
+        <tr><td><code>p_success</code></td><td>双腿均成交的预估成功率</td></tr>
+        <tr><td><code>Q</code></td><td>单笔名义规模（交易量）</td></tr>
+      </tbody>
+    </table>
+
+    <h4>输入变量的链上查询命令（cast）</h4>
+    <p><strong>Sepolia gas（EIP-1559）</strong></p>
+    <pre><code>cast block latest -r $SEPOLIA_RPC_URL --field baseFeePerGas    # baseFee_A
+cast rpc -r $SEPOLIA_RPC_URL eth_maxPriorityFeePerGas         # priorityFee_A</code></pre>
+
+    <p><strong>Unichain gas（OP Stack）</strong></p>
+    <pre><code>cast block latest -r $UNICHAIN_RPC_URL --field baseFeePerGas   # baseFee_B
+cast rpc -r $UNICHAIN_RPC_URL eth_maxPriorityFeePerGas        # priorityFee_B
+# l1DataFee_B（需传入一笔真实 callback execute 交易的编码字节）
+cast call -r $UNICHAIN_RPC_URL 0x420000000000000000000000000000000000000F 'getL1Fee(bytes)(uint256)' &lt;交易字节&gt;</code></pre>
+
+    <p><strong>Lasna（Reactive）base fee</strong></p>
+    <pre><code>cast block latest -r $LASNA_RPC_URL --field baseFeePerGas      # basefee_R</code></pre>
+
+    <p><strong>Reactive 系统合约定价系数（<code>0x8888…8888</code>，已读链确认）</strong></p>
+    <pre><code>cast call -r $LASNA_RPC_URL 0x8888888888888888888888888888888888888888 '_gasPriceCoeffPer1000()(uint256)'  # = 1000 → coeff_R = 1.0
+cast call -r $LASNA_RPC_URL 0x8888888888888888888888888888888888888888 '_extraGas()(uint256)'                # = 100000 → extraGas_R</code></pre>
+
+    <p><strong>Callback Proxy 定价系数（已读链确认）</strong></p>
+    <pre><code># Sepolia（0xAa14…）
+cast call -r $SEPOLIA_RPC_URL 0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4 '_gasPriceCoeffPer1000()(uint256)'  # = 1100 → coeff_cb = 1.1
+cast call -r $SEPOLIA_RPC_URL 0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4 '_extraGas()(uint256)'                # = 150000
+# Unichain（0x775c…）
+cast call -r $UNICHAIN_RPC_URL 0x775c9B990ADe401060B78D0e98684eEf8d2466C1 '_gasPriceCoeffPer1000()(uint256)'  # = 1100 → coeff_cb = 1.1
+cast call -r $UNICHAIN_RPC_URL 0x775c9B990ADe401060B78D0e98684eEf8d2466C1 '_extraGas()(uint256)'                # = 80000</code></pre>
+
+    <p><strong>gasUsed（实测值，不是查询命令）</strong></p>
+    <table>
+      <thead><tr><th>量</th><th>怎么得到</th></tr></thead>
+      <tbody>
+        <tr><td><code>gasUsed_react</code></td><td>Lasna 上 react() 交易的 <code>gasUsed</code>（reactscan 看触发那次）</td></tr>
+        <tr><td><code>gasUsed_swap</code></td><td>目标链上 callback 执行 swap 交易的 <code>gasUsed</code></td></tr>
+        <tr><td><code>gasUsed_cb</code></td><td>callback proxy 投递的 gas（含在 callback 交易 <code>gasUsed</code> 里）</td></tr>
+      </tbody>
+    </table>
+
+    <h4>各项成本</h4>
+    <pre><code>C_gas_A = (baseFee_A + priorityFee_A) × gasUsed_swap × ethPrice_A
+
+C_gas_B = [(baseFee_B + priorityFee_B) × gasUsed_swap + l1DataFee_B] × ethPrice_B
+
+C_reactive_per = max(gasprice_R, basefee_R) × (coeff_R / 1000) × (gasUsed_react + extraGas_R) × reactPrice_R
+
+C_reactive = C_reactive_per × N_react          # N_react ≥ 4，保守取 5~6
+
+C_callback_per = max(gasprice_dst, basefee_dst) × (coeff_cb / 1000) × (gasUsed_cb + extraGas_cb) × ethPrice_dst
+
+C_callback = C_callback_per × 2               # 两条链各一次
+
+C_bridge_per_tx = (bridgeFee + bridgeGas_src × ethPrice_src + bridgeGas_dst × ethPrice_dst) / N
+
+C_risk = (1 - p_success) / p_success × C_revert_avg + buffer_slippage + buffer_inventory</code></pre>
+    <p>说明：</p>
+    <ul>
+      <li><code>C_revert_avg</code>：单次失败/回滚时已消耗的 Gas 与 Reactive 费用均值（保守取一次 react + 一次 swap gas）。</li>
+      <li><code>buffer_slippage</code>：从 Reactive 触发到目标链上链期间价格跳变的额外滑点缓冲。</li>
+      <li><code>buffer_inventory</code>：非原子执行下单腿成交临时敞口的风险余量（Demo 可设 0）。</li>
+    </ul>
+
+    <h4>总成本门槛</h4>
+    <pre><code>TotalCostThreshold = C_subscription_per_tx
+                   + C_gas_A + C_gas_B
+                   + C_reactive
+                   + C_callback
+                   + C_bridge_per_tx
+                   + C_risk
+                   + Π_min</code></pre>
+    <p>其中 <code>Π_min</code> 是最低期望净利润，<code>C_subscription_per_tx</code> 是订阅费均摊（demo 可设 0）。</p>
+
+    <h4>反推最小价差（bps）</h4>
+    <pre><code>minSpreadBps = ⌈ TotalCostThreshold / NotionalValue(Q) × 10000 ⌉ + dexFeeBps_A + dexFeeBps_B</code></pre>
+    <p>其中 <code>NotionalValue(Q) = Q × price</code>（demo 初始 price=1，NotionalValue=Q），<code>dexFeeBps = fee(pips) / 100</code>（3000 → 30 bps）。</p>
+
+    <h3>三、Reactive 合约内简化判定（O(1) 纯整数）</h3>
+    <p>Reactive 只存 <code>sqrtPriceX96</code>（Q64.96）。先平方成 <code>priceX192</code>：</p>
+    <pre><code>priceX192 = sqrtPriceX96^2 = price × 2^192
+
+spreadBps = |priceX192_A - priceX192_B| × 10000 / min(priceX192_A, priceX192_B)</code></pre>
+    <p>当 <code>spreadBps &gt;= minSpreadBps</code>（且状态锁允许）时触发 callback。</p>
+    <ul>
+      <li><code>minSpreadBps</code> 由链下脚本用 <code>setMinSpreadBps()</code> 下发，默认 0 = 任何价差都触发。</li>
+      <li>目标链 callback 执行 V4 swap 时再用 <code>amountOutMinimum</code> 卡最终滑点底线。</li>
+    </ul>
+
+    <h3>四、Demo 简化假设</h3>
+    <table>
+      <thead><tr><th>参数</th><th>简化值</th></tr></thead>
+      <tbody>
+        <tr><td><code>ethPrice_A</code>、<code>ethPrice_B</code></td><td>固定（计算在原生币内，numeraire 约掉）</td></tr>
+        <tr><td><code>reactPrice_R</code></td><td>固定比例</td></tr>
+        <tr><td><code>p_success</code></td><td>0.9</td></tr>
+        <tr><td><code>bridgeFee</code></td><td>0（无桥）</td></tr>
+        <tr><td><code>Q</code></td><td>10 枚 token（固定，= <code>capTrade</code>）</td></tr>
+        <tr><td><code>Π_min</code></td><td>0</td></tr>
+        <tr><td><code>C_subscription_per_tx</code></td><td>0</td></tr>
+        <tr><td><code>buffer_inventory</code></td><td>0（方便测试触发）</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="en">
+    <h2>Arbitrage threshold model</h2>
+    <p>Three layers: ① this doc (full cost model) ② an off-chain script (fetch gas live, compute cost) ③ the Reactive contract (O(1) spread check).</p>
+
+    <h3>1. Full arbitrage path and cost mapping</h3>
+    <p>The actual steps and cost items of one arbitrage round (from subscription to close-out):</p>
+    <table>
+      <thead><tr><th>#</th><th>Step</th><th>Cost item</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>12 <code>subscribe</code> (2 Swap + 10 callback events)</td><td>subscription fee (one-off/periodic, amortized per trade)</td></tr>
+        <tr><td>2</td><td>Chain A Swap → react() records price</td><td><code>C_reactive</code></td></tr>
+        <tr><td>3</td><td>Chain B Swap → react() records price + triggers (<code>requestCallback</code>×2, most expensive gas)</td><td><code>C_reactive</code></td></tr>
+        <tr><td>4</td><td>Callback Proxy executes buy on chain A</td><td><code>C_callback</code> + <code>C_gas_A</code></td></tr>
+        <tr><td>5</td><td>Callback Proxy executes sell on chain B</td><td><code>C_callback</code> + <code>C_gas_B</code></td></tr>
+        <tr><td>6</td><td>Chain A emits <code>OrderExecuted</code> → react() closes-out mirror</td><td><code>C_reactive</code></td></tr>
+        <tr><td>7</td><td>Chain B emits <code>OrderExecuted</code> → react() closes-out mirror</td><td><code>C_reactive</code></td></tr>
+        <tr><td>8</td><td>Cross-chain rebalance (once per N trades)</td><td><code>C_bridge_per_tx</code></td></tr>
+        <tr><td>9</td><td>Risk buffer</td><td><code>C_risk</code></td></tr>
+      </tbody>
+    </table>
+    <p>Key conclusions:</p>
+    <ul>
+      <li><strong>react() count <code>N_react</code> ≥ 4</strong> (2 price signals + 2 close-out confirmations); conservatively 5–6.</li>
+      <li><strong>callback count = 2</strong> (one buy/sell per chain).</li>
+      <li><strong>Subscription fee must be amortized</strong> (even if the subscription itself isn't billed directly, it determines which events will trigger react).</li>
+    </ul>
+
+    <h3>2. Off-chain computation model (denominated in a common numeraire)</h3>
+    <p>Assumed arbitrage path: buy Δx on chain A, sell Δx on chain B (swap A/B for the reverse).</p>
+
+    <h4>Input variables (fetched live off-chain)</h4>
+    <table>
+      <thead><tr><th>Variable</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>baseFee_A</code>, <code>priorityFee_A</code></td><td>Sepolia (EIP-1559) baseFee and priorityFee</td></tr>
+        <tr><td><code>baseFee_B</code>, <code>priorityFee_B</code></td><td>Unichain Sepolia (OP Stack) baseFee and priorityFee</td></tr>
+        <tr><td><code>l1DataFee_B</code></td><td>Unichain's L1 data fee (GasPriceOracle <code>0x4200...000F</code> <code>getL1Fee</code>)</td></tr>
+        <tr><td><code>gasprice_R</code>, <code>basefee_R</code></td><td>Reactive Network's <code>tx.gasprice</code> and <code>block.basefee</code></td></tr>
+        <tr><td><code>reactPrice_R</code></td><td>lREACT price converted to the numeraire</td></tr>
+        <tr><td><code>coeff_R</code>, <code>extraGas_R</code></td><td>Reactive system contract's <code>_gasPriceCoeffPer1000 / 1000</code> and <code>_extraGas</code></td></tr>
+        <tr><td><code>coeff_cb</code>, <code>extraGas_cb</code></td><td>each chain's callback proxy pricing coefficient and extra gas (no default; read from the proxy)</td></tr>
+        <tr><td><code>gasUsed_swap</code></td><td>gas for the callback's V4 swap (proxy forwarding + unlock/settle/swap; conservatively 220000)</td></tr>
+        <tr><td><code>gasUsed_react</code></td><td>gas for react() execution (the triggering one is most expensive; must be &lt; 900000 cap)</td></tr>
+        <tr><td><code>gasUsed_cb</code></td><td>gas delivered by the callback proxy</td></tr>
+        <tr><td><code>fee_A</code>, <code>fee_B</code></td><td>the two pools' fee (pips, 10^-6; fee=3000 = 0.3% = 30 bps)</td></tr>
+        <tr><td><code>bridgeFee</code>, <code>bridgeGas_src</code>, <code>bridgeGas_dst</code></td><td>cross-chain bridge fee and bridging gas</td></tr>
+        <tr><td><code>p_success</code></td><td>estimated probability both legs fill</td></tr>
+        <tr><td><code>Q</code></td><td>per-trade notional size (traded amount)</td></tr>
+      </tbody>
+    </table>
+
+    <h4>On-chain lookup commands for inputs (cast)</h4>
+    <p><strong>Sepolia gas (EIP-1559)</strong></p>
+    <pre><code>cast block latest -r $SEPOLIA_RPC_URL --field baseFeePerGas    # baseFee_A
+cast rpc -r $SEPOLIA_RPC_URL eth_maxPriorityFeePerGas         # priorityFee_A</code></pre>
+
+    <p><strong>Unichain gas (OP Stack)</strong></p>
+    <pre><code>cast block latest -r $UNICHAIN_RPC_URL --field baseFeePerGas   # baseFee_B
+cast rpc -r $UNICHAIN_RPC_URL eth_maxPriorityFeePerGas        # priorityFee_B
+# l1DataFee_B (needs the encoded bytes of a real callback execute tx)
+cast call -r $UNICHAIN_RPC_URL 0x420000000000000000000000000000000000000F 'getL1Fee(bytes)(uint256)' &lt;tx bytes&gt;</code></pre>
+
+    <p><strong>Lasna (Reactive) base fee</strong></p>
+    <pre><code>cast block latest -r $LASNA_RPC_URL --field baseFeePerGas      # basefee_R</code></pre>
+
+    <p><strong>Reactive system contract pricing coefficient (<code>0x8888…8888</code>, confirmed on-chain)</strong></p>
+    <pre><code>cast call -r $LASNA_RPC_URL 0x8888888888888888888888888888888888888888 '_gasPriceCoeffPer1000()(uint256)'  # = 1000 → coeff_R = 1.0
+cast call -r $LASNA_RPC_URL 0x8888888888888888888888888888888888888888 '_extraGas()(uint256)'                # = 100000 → extraGas_R</code></pre>
+
+    <p><strong>Callback Proxy pricing coefficient (confirmed on-chain)</strong></p>
+    <pre><code># Sepolia (0xAa14…)
+cast call -r $SEPOLIA_RPC_URL 0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4 '_gasPriceCoeffPer1000()(uint256)'  # = 1100 → coeff_cb = 1.1
+cast call -r $SEPOLIA_RPC_URL 0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4 '_extraGas()(uint256)'                # = 150000
+# Unichain (0x775c…)
+cast call -r $UNICHAIN_RPC_URL 0x775c9B990ADe401060B78D0e98684eEf8d2466C1 '_gasPriceCoeffPer1000()(uint256)'  # = 1100 → coeff_cb = 1.1
+cast call -r $UNICHAIN_RPC_URL 0x775c9B990ADe401060B78D0e98684eEf8d2466C1 '_extraGas()(uint256)'                # = 80000</code></pre>
+
+    <p><strong>gasUsed (measured values, not lookup commands)</strong></p>
+    <table>
+      <thead><tr><th>Quantity</th><th>How to obtain</th></tr></thead>
+      <tbody>
+        <tr><td><code>gasUsed_react</code></td><td><code>gasUsed</code> of the react() tx on Lasna (the triggering one, seen on reactscan)</td></tr>
+        <tr><td><code>gasUsed_swap</code></td><td><code>gasUsed</code> of the callback's swap tx on the destination chain</td></tr>
+        <tr><td><code>gasUsed_cb</code></td><td>gas delivered by the callback proxy (included in the callback tx's <code>gasUsed</code>)</td></tr>
+      </tbody>
+    </table>
+
+    <h4>Cost terms</h4>
+    <pre><code>C_gas_A = (baseFee_A + priorityFee_A) × gasUsed_swap × ethPrice_A
+
+C_gas_B = [(baseFee_B + priorityFee_B) × gasUsed_swap + l1DataFee_B] × ethPrice_B
+
+C_reactive_per = max(gasprice_R, basefee_R) × (coeff_R / 1000) × (gasUsed_react + extraGas_R) × reactPrice_R
+
+C_reactive = C_reactive_per × N_react          # N_react ≥ 4, conservatively 5–6
+
+C_callback_per = max(gasprice_dst, basefee_dst) × (coeff_cb / 1000) × (gasUsed_cb + extraGas_cb) × ethPrice_dst
+
+C_callback = C_callback_per × 2               # one per chain
+
+C_bridge_per_tx = (bridgeFee + bridgeGas_src × ethPrice_src + bridgeGas_dst × ethPrice_dst) / N
+
+C_risk = (1 - p_success) / p_success × C_revert_avg + buffer_slippage + buffer_inventory</code></pre>
+    <p>Notes:</p>
+    <ul>
+      <li><code>C_revert_avg</code>: average gas + Reactive fee already consumed on a single failure/rollback (conservatively one react + one swap gas).</li>
+      <li><code>buffer_slippage</code>: extra slippage buffer for the price jump between Reactive trigger and destination-chain inclusion.</li>
+      <li><code>buffer_inventory</code>: risk margin for the temporary single-leg exposure under non-atomic execution (can be 0 for the demo).</li>
+    </ul>
+
+    <h4>Total cost threshold</h4>
+    <pre><code>TotalCostThreshold = C_subscription_per_tx
+                   + C_gas_A + C_gas_B
+                   + C_reactive
+                   + C_callback
+                   + C_bridge_per_tx
+                   + C_risk
+                   + Π_min</code></pre>
+    <p>where <code>Π_min</code> is the minimum desired net profit and <code>C_subscription_per_tx</code> is the amortized subscription fee (can be 0 for the demo).</p>
+
+    <h4>Back-solving the minimum spread (bps)</h4>
+    <pre><code>minSpreadBps = ⌈ TotalCostThreshold / NotionalValue(Q) × 10000 ⌉ + dexFeeBps_A + dexFeeBps_B</code></pre>
+    <p>where <code>NotionalValue(Q) = Q × price</code> (demo initial price=1, NotionalValue=Q) and <code>dexFeeBps = fee(pips) / 100</code> (3000 → 30 bps).</p>
+
+    <h3>3. In-contract simplified check (O(1) pure integer)</h3>
+    <p>Reactive stores only <code>sqrtPriceX96</code> (Q64.96). Square it to <code>priceX192</code>:</p>
+    <pre><code>priceX192 = sqrtPriceX96^2 = price × 2^192
+
+spreadBps = |priceX192_A - priceX192_B| × 10000 / min(priceX192_A, priceX192_B)</code></pre>
+    <p>When <code>spreadBps &gt;= minSpreadBps</code> (and the state lock allows) it triggers the callback.</p>
+    <ul>
+      <li><code>minSpreadBps</code> is set by the off-chain script via <code>setMinSpreadBps()</code>, default 0 = trigger on any spread.</li>
+      <li>The destination-chain callback uses <code>amountOutMinimum</code> to enforce the final slippage floor on the V4 swap.</li>
+    </ul>
+
+    <h3>4. Demo simplification assumptions</h3>
+    <table>
+      <thead><tr><th>Parameter</th><th>Simplified value</th></tr></thead>
+      <tbody>
+        <tr><td><code>ethPrice_A</code>, <code>ethPrice_B</code></td><td>fixed (computed in native token; numeraire cancels out)</td></tr>
+        <tr><td><code>reactPrice_R</code></td><td>fixed ratio</td></tr>
+        <tr><td><code>p_success</code></td><td>0.9</td></tr>
+        <tr><td><code>bridgeFee</code></td><td>0 (no bridge)</td></tr>
+        <tr><td><code>Q</code></td><td>10 tokens (fixed, = <code>capTrade</code>)</td></tr>
+        <tr><td><code>Π_min</code></td><td>0</td></tr>
+        <tr><td><code>C_subscription_per_tx</code></td><td>0</td></tr>
+        <tr><td><code>buffer_inventory</code></td><td>0 (to make triggering easy to test)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</section>
+
+<!-- ============ inventory_management ============ -->
+<section id="inventory-management">
+
+  <div class="zh">
+    <h2>inventory 管理（双边库存与再平衡）</h2>
+    <blockquote>姊妹篇：arbitrage_threshold.md（何时触发）。本文回答「<strong>买多少、库存怎么管、何时再平衡</strong>」。</blockquote>
+
+    <h3>一、问题</h3>
+    <p>套利造成双边库存失衡：链 A 买 token0（token1 减少）、链 B 卖 token0（token0 减少）。失衡累积到某边耗尽，套利停摆。因此需要：<strong>算头寸 + 守安全线 + 强制再平衡</strong>，才能闭环。</p>
+
+    <h3>二、两类库存（区分）</h3>
+    <table>
+      <thead><tr><th>名称</th><th>含义</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><strong>池深度</strong> <code>x, y</code></td><td>池子可交易深度</td><td>购买量的<strong>输入</strong></td></tr>
+        <tr><td><strong>双边库存</strong> <code>inventory</code></td><td>套利者（callback）在各链持有的代币</td><td>本文<strong>管理对象</strong></td></tr>
+      </tbody>
+    </table>
+    <p>池深度（全区间 V4，<code>L</code> 流动性、<code>sqrtPriceX96</code> 价格平方根）：</p>
+    <pre><code>x = L × 2^96 / sqrtPriceX96     # token0
+y = L × sqrtPriceX96 / 2^96     # token1</code></pre>
+    <p>状态变量：<code>inventory0_A</code>、<code>inventory1_A</code>、<code>inventory0_B</code>、<code>inventory1_B</code>。</p>
+
+    <h3>三、购买量</h3>
+    <p>设链 A 便宜、链 B 贵，买 token0 于 A、卖于 B（反向互换 A/B）。</p>
+    <p><strong>最优规模</strong>（常数积 AMM，忽略费率）：</p>
+    <pre><code>Δy_A = y_A × Δx / (x_A - Δx)      # 买 Δx 于 A，付 token1
+Δy_B = y_B × Δx / (x_B + Δx)      # 卖 Δx 于 B，收 token1
+Π = Δy_B - Δy_A
+
+r = sqrt(k_A / k_B)，k_A = x_A·y_A，k_B = x_B·y_B
+Δx* = (x_A - r·x_B) / (1 + r)     # 令 Π 最大</code></pre>
+    <p><strong>实际购买量</strong>（受安全线 + 资金上限约束）：</p>
+    <pre><code>Δx_actual = min(Δx*, Δx_inventory, cap_trade)
+
+avail1_A = inventory1_A - safety1_A
+avail0_B = inventory0_B - safety0_B
+Δx_inventory = min(avail1_A × x_A / (y_A + avail1_A), avail0_B)</code></pre>
+
+    <h3>四、安全线</h3>
+    <p>每「链 × 代币」一个最小库存：<code>safety0_A</code>、<code>safety1_A</code>、<code>safety0_B</code>、<code>safety1_B</code>。</p>
+    <ul>
+      <li>作为购买量上限（§三）：库存逼近安全线时，<code>Δx_actual</code> 自动趋 0。</li>
+      <li>作为再平衡触发器（§五）。</li>
+    </ul>
+
+    <h3>五、按批次跨链再平衡</h3>
+    <p><strong>触发</strong>：任一库存跌破安全线。</p>
+    <p><strong>方向</strong>：把多的代币搬到缺的链（token0 从 A→B，token1 从 B→A）。</p>
+    <p><strong>批次</strong>：</p>
+    <pre><code>batch = max(缺口 × ratio, batch_min)</code></pre>
+    <p>成本计入阈值的 <code>C_bridge_per_tx</code>（每 N 笔均摊）。</p>
+
+    <h3>六、闭环</h3>
+    <pre><code>算 minSpreadBps + Δx_actual → 下发 → Reactive 触发 → Callback 买卖
+→ 库存变化 → 逼近安全线 Δx 趋 0 → 跌破安全线触发再平衡 → 库存恢复 → 继续</code></pre>
+
+    <h3>七、demo 简化</h3>
+    <table>
+      <thead><tr><th>参数</th><th>简化值</th></tr></thead>
+      <tbody>
+        <tr><td>最优规模</td><td>固定量（<code>cap_trade = 10 枚 token</code>），<code>Δx*</code> 后续接入</td></tr>
+        <tr><td>安全线</td><td>固定（<code>safety = 10 枚 token</code>）</td></tr>
+        <tr><td>再平衡 <code>ratio</code></td><td>1.0（一次回满）</td></tr>
+        <tr><td><code>bridgeFee</code></td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="en">
+    <h2>Inventory management (bilateral inventory &amp; rebalancing)</h2>
+    <blockquote>Companion doc: arbitrage_threshold.md (when to trigger). This doc answers "<strong>how much to buy, how to manage inventory, when to rebalance</strong>".</blockquote>
+
+    <h3>1. Problem</h3>
+    <p>Arbitrage unbalances bilateral inventory: buying token0 on chain A (token1 decreases) and selling token0 on chain B (token0 decreases). If the imbalance accumulates until one side is exhausted, arbitrage halts. Therefore we need: <strong>compute position size + hold the safety line + force rebalancing</strong> to close the loop.</p>
+
+    <h3>2. Two kinds of inventory (distinguish them)</h3>
+    <table>
+      <thead><tr><th>Name</th><th>Meaning</th><th>Use</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Pool depth</strong> <code>x, y</code></td><td>tradable depth of the pool</td><td><strong>input</strong> to position sizing</td></tr>
+        <tr><td><strong>Bilateral inventory</strong> <code>inventory</code></td><td>tokens the arbitrageur (callback) holds on each chain</td><td>the <strong>managed object</strong> of this doc</td></tr>
+      </tbody>
+    </table>
+    <p>Pool depth (full-range V4, <code>L</code> liquidity, <code>sqrtPriceX96</code> price square root):</p>
+    <pre><code>x = L × 2^96 / sqrtPriceX96     # token0
+y = L × sqrtPriceX96 / 2^96     # token1</code></pre>
+    <p>State variables: <code>inventory0_A</code>, <code>inventory1_A</code>, <code>inventory0_B</code>, <code>inventory1_B</code>.</p>
+
+    <h3>3. Position size</h3>
+    <p>Assume chain A is cheap and chain B is expensive: buy token0 on A, sell on B (reverse A/B for the opposite).</p>
+    <p><strong>Optimal size</strong> (constant-product AMM, fees ignored):</p>
+    <pre><code>Δy_A = y_A × Δx / (x_A - Δx)      # buy Δx on A, pay token1
+Δy_B = y_B × Δx / (x_B + Δx)      # sell Δx on B, receive token1
+Π = Δy_B - Δy_A
+
+r = sqrt(k_A / k_B),  k_A = x_A·y_A, k_B = x_B·y_B
+Δx* = (x_A - r·x_B) / (1 + r)     # maximizes Π</code></pre>
+    <p><strong>Actual size</strong> (bounded by the safety line + funding cap):</p>
+    <pre><code>Δx_actual = min(Δx*, Δx_inventory, cap_trade)
+
+avail1_A = inventory1_A - safety1_A
+avail0_B = inventory0_B - safety0_B
+Δx_inventory = min(avail1_A × x_A / (y_A + avail1_A), avail0_B)</code></pre>
+
+    <h3>4. Safety line</h3>
+    <p>One minimum inventory per "chain × token": <code>safety0_A</code>, <code>safety1_A</code>, <code>safety0_B</code>, <code>safety1_B</code>.</p>
+    <ul>
+      <li>As an upper bound on size (§3): as inventory approaches the safety line, <code>Δx_actual</code> automatically shrinks toward 0.</li>
+      <li>As a rebalance trigger (§5).</li>
+    </ul>
+
+    <h3>5. Batched cross-chain rebalancing</h3>
+    <p><strong>Trigger</strong>: any inventory falls below its safety line.</p>
+    <p><strong>Direction</strong>: move the surplus token to the chain that is short (token0 from A→B, token1 from B→A).</p>
+    <p><strong>Batch</strong>:</p>
+    <pre><code>batch = max(shortfall × ratio, batch_min)</code></pre>
+    <p>The cost is folded into the threshold's <code>C_bridge_per_tx</code> (amortized over N trades).</p>
+
+    <h3>6. Closed loop</h3>
+    <pre><code>compute minSpreadBps + Δx_actual → dispatch → Reactive triggers → Callback buys/sells
+→ inventory changes → approaching safety line shrinks Δx to 0 → falling below safety line triggers rebalancing → inventory restored → continue</code></pre>
+
+    <h3>7. Demo simplifications</h3>
+    <table>
+      <thead><tr><th>Parameter</th><th>Simplified value</th></tr></thead>
+      <tbody>
+        <tr><td>Optimal size</td><td>fixed amount (<code>cap_trade = 10 tokens</code>), <code>Δx*</code> wired up later</td></tr>
+        <tr><td>Safety line</td><td>fixed (<code>safety = 10 tokens</code>)</td></tr>
+        <tr><td>Rebalance <code>ratio</code></td><td>1.0 (refill in one shot)</td></tr>
+        <tr><td><code>bridgeFee</code></td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</section>
+
+<!-- ============ idempotency ============ -->
+<section id="idempotency">
+
+  <div class="zh">
+    <h2>防重复触发 / 幂等防护</h2>
+    <blockquote>姊妹篇：arbitrage_threshold.md（何时触发）、inventory_management.md（买多少、库存怎么管）。本文回答「<strong>怎么保证一轮套利最多只执行一次</strong>」。</blockquote>
+
+    <h3>一、问题：重复从哪里来</h3>
+    <p>Reactive Network 的跨链投递是<strong>至少一次（at-least-once）</strong>语义：中继可能因超时、回执丢失而重试。重复会出现在三个层面：</p>
+    <table>
+      <thead><tr><th>重复源</th><th>后果</th></tr></thead>
+      <tbody>
+        <tr><td>同一条源链日志被投递两次</td><td><code>react()</code> 重复处理同一条 <code>Swap</code>，重复触发套利</td></tr>
+        <tr><td>多个不同日志快速到达（套利自身 swap 产生的 <code>Swap</code>）</td><td>在 <code>OrderExecuted</code> 回执回来前，用<strong>旧库存</strong>重复触发</td></tr>
+        <tr><td>同一条回调指令被重放</td><td>目标链 callback 重复执行 swap，同一腿成交两次</td></tr>
+      </tbody>
+    </table>
+    <p>三个重复源独立，因此需要<strong>三层互补</strong>，缺一层就留一个对应漏洞。</p>
+
+    <h3>二、三层总览</h3>
+    <table>
+      <thead><tr><th>层</th><th>在哪</th><th>机制</th><th>堵住什么</th></tr></thead>
+      <tbody>
+        <tr><td>1 源链日志去重</td><td><code>UniswapReactive.react</code></td><td><code>processedEvents[eventId]</code></td><td>同一条日志重放</td></tr>
+        <tr><td>2 冷却时间</td><td><code>UniswapReactive._maybeArbitrage</code></td><td><code>lastTriggeredAt + cooldown</code></td><td>回执未回前重复触发</td></tr>
+        <tr><td>3 指令防重放</td><td><code>UniswapCallback.execute</code></td><td><code>executedOrders[orderId]</code></td><td>同一条指令重放</td></tr>
+      </tbody>
+    </table>
+
+    <h3>三、第 1 层：源链日志去重（Reactive 端）</h3>
+    <p>每条源链日志用其唯一标识生成 <code>eventId</code>：</p>
+    <pre><code>eventId = keccak256(abi.encode(chainId, txHash, logIndex))</code></pre>
+    <p><code>react()</code> 入口先查重，重复则直接忽略：</p>
+    <pre><code>bytes32 eventId = keccak256(abi.encode(log_.chainId, log_.txHash, log_.logIndex));
+if (processedEvents[eventId]) return;   // 重放，忽略
+processedEvents[eventId] = true;</code></pre>
+    <ul>
+      <li>用 <code>txHash</code> 而非 <code>blockNumber</code>：抗重组（<code>blockNumber + logIndex</code> 在重组后可能被复用）。</li>
+      <li>观测变量：<code>lastProcessedEventId</code>、<code>lastReactTxHash</code>、<code>lastReactLogIndex</code>（供链上验证 eventId 是否正确生成）。</li>
+    </ul>
+
+    <h3>四、第 2 层：冷却时间（Reactive 端）</h3>
+    <p>触发瞬间记录 <code>lastTriggeredAt = block.timestamp</code>，此后 <code>cooldown</code> 秒内 <code>_maybeArbitrage</code> 直接 return：</p>
+    <pre><code>if (lastTriggeredAt &gt; 0 &amp;&amp; block.timestamp &lt; lastTriggeredAt + cooldown) return;</code></pre>
+    <p><strong>当前是简单版（纯时间锁）</strong>：解锁不依赖回执，只等固定时长。精确版（回执解锁 + 时间兜底）待实测跨链延迟后再升级，见 §七。</p>
+
+    <h3>五、第 3 层：指令防重放（Callback 端）</h3>
+    <p>Reactive 用递增 nonce 生成全局唯一 <code>orderId</code>（<code>nextOrderId++</code>），随回调传给 callback。callback 维护布尔映射：</p>
+    <pre><code>mapping(uint256 =&gt; bool) public executedOrders;
+
+function execute(address reactive_, uint256 orderId_, ...) ... {
+    require(!executedOrders[orderId_], "replay");
+    executedOrders[orderId_] = true;   // 置位在 swap 之前
+    // ... 真实 swap ...
+}</code></pre>
+    <ul>
+      <li><strong>置位在 swap 之前</strong>：若后续 revert，整个事务回滚，标记也回滚——<strong>失败后可重试，成功后防重放</strong>。</li>
+      <li><code>orderId</code> 用递增 nonce 即可全局唯一，无需哈希；redeploy 时 callback 一起重部署，mapping 清空，不会撞旧单。</li>
+    </ul>
+
+    <h3>六、三层如何互补（别漏边界）</h3>
+    <p>第 3 层只防「<strong>同一条指令</strong>（同 <code>orderId</code>）被重放」，防不住「reactive 因<strong>新日志</strong>又触发、生成<strong>新 orderId</strong>」——那种情况靠：</p>
+    <ul>
+      <li>第 1 层：同一条日志重放 → 根本不会再进 <code>_maybeArbitrage</code>；</li>
+      <li>第 2 层：不同日志在冷却期内到达 → 被 <code>cooldown</code> 拦下。</li>
+    </ul>
+    <p>三者各管一段，缺一不可。</p>
+
+    <h3>七、demo 简化</h3>
+    <table>
+      <thead><tr><th>项</th><th>简化值</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>第 2 层实现</td><td>时间锁 <code>cooldown</code>（默认 0 = 关）</td><td>精确版「回执解锁 + 时间兜底」待升级</td></tr>
+        <tr><td><code>cooldown</code> 值</td><td>120 秒（暂定）</td><td>需 &gt; 跨链延迟，实测后校准</td></tr>
+        <tr><td>第 3 层</td><td>独立 <code>executedOrders</code> 布尔映射</td><td>不用 <code>status</code> 复用（避免与 Paused/Terminated 纠缠）</td></tr>
+      </tbody>
+    </table>
+
+    <h3>八、测试覆盖</h3>
+    <table>
+      <thead><tr><th>层</th><th>单元测试</th><th>手工测试（DEPLOY.md）</th></tr></thead>
+      <tbody>
+        <tr><td>1 eventId 生成</td><td><code>test_processed_event_recorded</code></td><td>场景 9</td></tr>
+        <tr><td>1 去重拦截</td><td><code>test_duplicate_log_ignored</code></td><td>—（需重放日志，手工不可复现）</td></tr>
+        <tr><td>2 冷却</td><td><code>test_cooldown_blocks_trigger</code></td><td>场景 8</td></tr>
+        <tr><td>3 防重放</td><td><code>test_execute_replay</code></td><td>场景 10（查 <code>executedOrders</code> 布尔值）</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="en">
+    <h2>Duplicate-trigger / idempotency protection</h2>
+    <blockquote>Companion docs: arbitrage_threshold.md (when to trigger), inventory_management.md (how much, inventory management). This doc answers "<strong>how to guarantee one arbitrage round executes at most once</strong>".</blockquote>
+
+    <h3>1. Problem: where duplicates come from</h3>
+    <p>Reactive Network's cross-chain delivery is <strong>at-least-once</strong> semantics: relays may retry due to timeout or lost receipts. Duplicates appear at three levels:</p>
+    <table>
+      <thead><tr><th>Duplicate source</th><th>Consequence</th></tr></thead>
+      <tbody>
+        <tr><td>Same source-chain log delivered twice</td><td><code>react()</code> processes the same <code>Swap</code> twice, triggering arbitrage twice</td></tr>
+        <tr><td>Multiple distinct logs arriving fast (the <code>Swap</code> produced by arbitrage itself)</td><td>before the <code>OrderExecuted</code> receipt returns, re-trigger using <strong>stale inventory</strong></td></tr>
+        <tr><td>Same callback instruction replayed</td><td>the destination-chain callback re-executes the swap, one leg fills twice</td></tr>
+      </tbody>
+    </table>
+    <p>The three sources are independent, so we need <strong>three complementary layers</strong> — missing one leaves the corresponding hole open.</p>
+
+    <h3>2. Three-layer overview</h3>
+    <table>
+      <thead><tr><th>Layer</th><th>Where</th><th>Mechanism</th><th>Blocks</th></tr></thead>
+      <tbody>
+        <tr><td>1 Source-log dedup</td><td><code>UniswapReactive.react</code></td><td><code>processedEvents[eventId]</code></td><td>replay of the same log</td></tr>
+        <tr><td>2 Cooldown</td><td><code>UniswapReactive._maybeArbitrage</code></td><td><code>lastTriggeredAt + cooldown</code></td><td>re-trigger before the receipt returns</td></tr>
+        <tr><td>3 Instruction replay protection</td><td><code>UniswapCallback.execute</code></td><td><code>executedOrders[orderId]</code></td><td>replay of the same instruction</td></tr>
+      </tbody>
+    </table>
+
+    <h3>3. Layer 1: source-log dedup (Reactive side)</h3>
+    <p>Each source-chain log generates an <code>eventId</code> from its unique identifier:</p>
+    <pre><code>eventId = keccak256(abi.encode(chainId, txHash, logIndex))</code></pre>
+    <p><code>react()</code> checks for duplicates at entry and ignores repeats:</p>
+    <pre><code>bytes32 eventId = keccak256(abi.encode(log_.chainId, log_.txHash, log_.logIndex));
+if (processedEvents[eventId]) return;   // replay, ignore
+processedEvents[eventId] = true;</code></pre>
+    <ul>
+      <li>Use <code>txHash</code> rather than <code>blockNumber</code>: reorg-resistant (<code>blockNumber + logIndex</code> can be reused after a reorg).</li>
+      <li>Observation variables: <code>lastProcessedEventId</code>, <code>lastReactTxHash</code>, <code>lastReactLogIndex</code> (for on-chain verification that the eventId is generated correctly).</li>
+    </ul>
+
+    <h3>4. Layer 2: cooldown (Reactive side)</h3>
+    <p>At trigger, record <code>lastTriggeredAt = block.timestamp</code>; for <code>cooldown</code> seconds after, <code>_maybeArbitrage</code> returns immediately:</p>
+    <pre><code>if (lastTriggeredAt &gt; 0 &amp;&amp; block.timestamp &lt; lastTriggeredAt + cooldown) return;</code></pre>
+    <p><strong>Currently a simple version (pure time lock)</strong>: unlocking does not depend on the receipt, it just waits a fixed duration. The precise version (receipt-based unlock + time fallback) will be upgraded after measuring cross-chain latency — see §7.</p>
+
+    <h3>5. Layer 3: instruction replay protection (Callback side)</h3>
+    <p>Reactive generates a globally unique <code>orderId</code> with an incrementing nonce (<code>nextOrderId++</code>) and passes it to the callback. The callback keeps a boolean mapping:</p>
+    <pre><code>mapping(uint256 =&gt; bool) public executedOrders;
+
+function execute(address reactive_, uint256 orderId_, ...) ... {
+    require(!executedOrders[orderId_], "replay");
+    executedOrders[orderId_] = true;   // set before the swap
+    // ... real swap ...
+}</code></pre>
+    <ul>
+      <li><strong>Set before the swap</strong>: if it later reverts, the whole tx rolls back and the mark rolls back too — <strong>retryable after failure, replay-protected after success</strong>.</li>
+      <li><code>orderId</code> is globally unique with an incrementing nonce, no hashing needed; on redeploy the callback is redeployed together so the mapping is cleared and won't collide with old orders.</li>
+    </ul>
+
+    <h3>6. How the three layers complement (mind the boundaries)</h3>
+    <p>Layer 3 only blocks <strong>the same instruction (same <code>orderId</code>)</strong> being replayed; it can't stop the reactive from triggering again <strong>due to a new log</strong> and generating a <strong>new orderId</strong> — those cases are handled by:</p>
+    <ul>
+      <li>Layer 1: same-log replay → never enters <code>_maybeArbitrage</code> again;</li>
+      <li>Layer 2: distinct logs arriving within the cooldown → blocked by <code>cooldown</code>.</li>
+    </ul>
+    <p>Each layer covers one segment; all three are required.</p>
+
+    <h3>7. Demo simplifications</h3>
+    <table>
+      <thead><tr><th>Item</th><th>Simplified value</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td>Layer 2 implementation</td><td>time lock <code>cooldown</code> (default 0 = off)</td><td>precise "receipt-unlock + time fallback" pending</td></tr>
+        <tr><td><code>cooldown</code> value</td><td>120 seconds (tentative)</td><td>must be &gt; cross-chain latency, calibrate after measurement</td></tr>
+        <tr><td>Layer 3</td><td>standalone <code>executedOrders</code> boolean mapping</td><td>not reusing <code>status</code> (avoids entanglement with Paused/Terminated)</td></tr>
+      </tbody>
+    </table>
+
+    <h3>8. Test coverage</h3>
+    <table>
+      <thead><tr><th>Layer</th><th>Unit test</th><th>Manual test (DEPLOY.md)</th></tr></thead>
+      <tbody>
+        <tr><td>1 eventId generation</td><td><code>test_processed_event_recorded</code></td><td>scenario 9</td></tr>
+        <tr><td>1 dedup blocking</td><td><code>test_duplicate_log_ignored</code></td><td>— (needs log replay, not manually reproducible)</td></tr>
+        <tr><td>2 cooldown</td><td><code>test_cooldown_blocks_trigger</code></td><td>scenario 8</td></tr>
+        <tr><td>3 replay protection</td><td><code>test_execute_replay</code></td><td>scenario 10 (check <code>executedOrders</code> boolean)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</section>
+
+<!-- ============ single_leg_recovery ============ -->
+<section id="single-leg-recovery">
+
+  <div class="zh">
+    <h2>单边成交恢复与链路测时</h2>
+    <blockquote>姊妹篇：idempotency.md（防重复触发）、inventory_management.md（库存）。本文回答两个问题：<strong>一条腿成功、另一条腿 revert 怎么办</strong>，以及<strong>怎么测整条链路的各段耗时</strong>。</blockquote>
+
+    <h3>一、问题：跨链套利非原子</h3>
+    <p>Reactive 同时触发两条腿（链 A 买、链 B 卖），但两条腿在不同链上、非原子执行。可能一条成功、另一条 revert（滑点、抢跑、OOG、库存不足）。结果：套利者持仓失衡（例如 A 买了 token0，B 却没卖出）。</p>
+
+    <h3>二、单边成交处理</h3>
+    <p>分四步：<strong>滑点保护 → 记录 → 超时判定 → 自动恢复</strong>。</p>
+
+    <h4>1. 滑点保护</h4>
+    <p>Reactive 根据最后观察到的 <code>sqrtPriceX96</code> + <code>liquidity</code> 算出预期输出，再按滑点容忍折扣出 <code>minOut</code>，随回调传给 callback：</p>
+    <pre><code>expectedOut = 全区间池预期输出（含 0.3% 手续费）
+minOut      = expectedOut × (10000 - slippageBps) / 10000</code></pre>
+    <ul>
+      <li><code>slippageBps</code>：初始成交容忍（默认 100 = 1%）。</li>
+      <li><code>retrySlippageBps</code>：重试/反向复原的<strong>放宽</strong>容忍（默认 500 = 5%）。</li>
+      <li>callback 的 <code>execute</code> 里 <code>require(amountOut &gt;= minOut)</code> 兜底，价格被抢跑就会 revert。</li>
+    </ul>
+
+    <h4>2. 记录：<code>PartialExecuted</code> 状态</h4>
+    <p><code>OrderExecuted</code> 到达时，若只有一条腿确认，订单状态从 <code>Active</code> 置为 <code>PartialExecuted</code>（单边成交）。两条腿都确认才置 <code>Executed</code>。</p>
+
+    <h4>3. 超时判定</h4>
+    <p><code>legTimeout</code>（秒）内另一条腿未确认，判定单边失败。超时检查 <code>_checkPartialTimeout()</code> 在每次 <code>react()</code> 末尾<strong>惰性执行</strong>（见 §四「惰性超时」的说明）。</p>
+
+    <h4>4. 自动恢复（三阶段超时）</h4>
+    <pre><code>Active ──腿A确认──▶ PartialExecuted ──腿B确认──▶ Executed
+                     │
+                     │ 阶段0 超时
+                     ▼
+                重试失败腿（原方向，放宽滑点 retrySlippageBps）
+                     │
+                     │ 阶段1 超时（重试也失败）
+                     ▼
+                反向复原已成交腿（反方向，卖回 amountOut）
+                     │
+                     │ 反向回执 → 复原完成
+                     │ 阶段2 超时（反向也失败）→ 放弃</code></pre>
+    <p>反向回执通过<strong>方向</strong>识别：反向腿的 <code>isBuy</code> 与原腿相反，reactive 据此判断「这是复原回执，不是原腿成交」。</p>
+
+    <h4>关键状态变量（Reactive 端）</h4>
+    <table>
+      <thead><tr><th>变量</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td><code>slippageBps</code> / <code>retrySlippageBps</code></td><td>初始 / 放宽滑点容忍</td></tr>
+        <tr><td><code>legTimeout</code></td><td>单边确认后的超时（秒），<code>0</code> = 不启用</td></tr>
+        <tr><td><code>partialActive</code> / <code>partialOrderId</code></td><td>是否有在途单边 + 订单 id</td></tr>
+        <tr><td><code>partialLegIsA</code></td><td>已确认的腿（true=A，false=B）</td></tr>
+        <tr><td><code>recoveryStage</code></td><td>0=单边待另一腿 1=已重试 2=已反向复原</td></tr>
+        <tr><td><code>partialAmountOut</code></td><td>已确认腿的 <code>amountOut</code>（反向卖回的量）</td></tr>
+        <tr><td><code>legAExecuted[orderId]</code> / <code>legBExecuted[orderId]</code></td><td>每条腿是否已确认</td></tr>
+      </tbody>
+    </table>
+
+    <h4>方向推导</h4>
+    <p>订单建单时记录了两链价格，<code>_aIsBuy = chainASqrtPriceX96 &lt; chainBSqrtPriceX96</code>（A 便宜 → A 买）。重试用<strong>原方向</strong>，反向复原用<strong>反方向</strong>，回执识别用「方向是否与原腿相反」。</p>
+
+    <h3>三、链路测时</h3>
+    <p>reactive 侧统一用 <strong>Lasna 的 <code>block.timestamp</code></strong> 记录各节点（跨链时钟有偏差，所以以 reactive 侧为准）：</p>
+    <table>
+      <thead><tr><th>时间戳</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td><code>lastChainATimestamp</code></td><td>观察到链 A 的 <code>Swap</code></td></tr>
+        <tr><td><code>lastChainBTimestamp</code></td><td>观察到链 B 的 <code>Swap</code>（触发点）</td></tr>
+        <tr><td><code>lastTriggeredAt</code></td><td>建单（触发）时间</td></tr>
+        <tr><td><code>lastOrderExecutedAtA</code></td><td>收到链 A 的 <code>OrderExecuted</code></td></tr>
+        <tr><td><code>lastOrderExecutedAtB</code></td><td>收到链 B 的 <code>OrderExecuted</code></td></tr>
+      </tbody>
+    </table>
+    <p>各段延迟：</p>
+    <pre><code>两链价格到达差  = lastChainBTimestamp - lastChainATimestamp
+A 腿执行+回执   = lastOrderExecutedAtA - lastTriggeredAt
+B 腿执行+回执   = lastOrderExecutedAtB - lastTriggeredAt
+双腿回执差     = lastOrderExecutedAtB - lastOrderExecutedAtA</code></pre>
+    <blockquote>callback 侧的 <code>lastExecutedAt</code> 是<strong>目标链</strong>时钟，与 Lasna 时钟有偏差，仅作参考。</blockquote>
+
+    <h3>四、惰性超时（为什么不是定时器）</h3>
+    <p>Reactive 网络的 <code>react()</code> 是<strong>事件驱动</strong>的：只有订阅的事件到达时才会被调用，系统没有「N 秒后唤醒」的定时器 API。所以超时检查只能<strong>挂在每次 react() 末尾</strong>，等任意新事件（Swap / OrderExecuted）到达时顺带检查一遍。</p>
+    <ul>
+      <li>这不是「简化」，是 Reactive 网络的固有约束。</li>
+      <li>只要链上有活动（价格变化、回调回执），检查就会持续发生；真正冷场（无任何事件）时超时才会推迟，但那种情况也没有新套利信号需要处理。</li>
+      <li>想要更及时，可额外订阅一条链的区块事件当「心跳」，但每个区块都触发 react() 会持续消耗 lREACT，demo 不划算。</li>
+    </ul>
+
+    <h3>五、测试覆盖</h3>
+    <table>
+      <thead><tr><th>用例</th><th>覆盖</th></tr></thead>
+      <tbody>
+        <tr><td><code>test_min_out_nonzero</code></td><td>滑点：minOut &gt; 0 且 &lt; 输入量</td></tr>
+        <tr><td><code>test_partial_executed_status</code></td><td>单腿 → <code>PartialExecuted</code> + 状态变量记录</td></tr>
+        <tr><td><code>test_partial_both_legs_executed</code></td><td>双腿 → <code>Executed</code></td></tr>
+        <tr><td><code>test_partial_timeout_retry_then_reverse</code></td><td>超时 → 重试 → 反向 → 反向回执复原</td></tr>
+        <tr><td><code>test_latency_timestamps</code></td><td><code>lastOrderExecutedAtA/B</code> 记录</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="en">
+    <h2>Single-leg fill recovery &amp; link latency measurement</h2>
+    <blockquote>Companion docs: idempotency.md (duplicate-trigger protection), inventory_management.md (inventory). This doc answers two questions: <strong>what to do when one leg succeeds and the other reverts</strong>, and <strong>how to measure each segment of the whole link's latency</strong>.</blockquote>
+
+    <h3>1. Problem: cross-chain arbitrage is non-atomic</h3>
+    <p>Reactive triggers both legs simultaneously (buy on chain A, sell on chain B), but the two legs execute on different chains, non-atomically. One may succeed while the other reverts (slippage, front-running, OOG, insufficient inventory). Result: the arbitrageur's position is unbalanced (e.g. bought token0 on A, but never sold on B).</p>
+
+    <h3>2. Single-leg fill handling</h3>
+    <p>Four steps: <strong>slippage protection → record → timeout check → automatic recovery</strong>.</p>
+
+    <h4>1. Slippage protection</h4>
+    <p>Reactive computes the expected output from the last observed <code>sqrtPriceX96</code> + <code>liquidity</code>, then discounts it by a slippage tolerance to produce <code>minOut</code>, passed to the callback:</p>
+    <pre><code>expectedOut = full-range pool expected output (including 0.3% fee)
+minOut      = expectedOut × (10000 - slippageBps) / 10000</code></pre>
+    <ul>
+      <li><code>slippageBps</code>: initial fill tolerance (default 100 = 1%).</li>
+      <li><code>retrySlippageBps</code>: <strong>relaxed</strong> tolerance for retry/reverse-restore (default 500 = 5%).</li>
+      <li>The callback's <code>execute</code> has <code>require(amountOut &gt;= minOut)</code> as a backstop; a front-run price will revert.</li>
+    </ul>
+
+    <h4>2. Record: <code>PartialExecuted</code> state</h4>
+    <p>When <code>OrderExecuted</code> arrives, if only one leg is confirmed, the order state moves from <code>Active</code> to <code>PartialExecuted</code> (single-leg fill). Only when both legs are confirmed does it become <code>Executed</code>.</p>
+
+    <h4>3. Timeout check</h4>
+    <p>If the other leg isn't confirmed within <code>legTimeout</code> (seconds), a single-leg failure is declared. The check <code>_checkPartialTimeout()</code> runs <strong>lazily at the end of each <code>react()</code></strong> (see §4 "lazy timeout").</p>
+
+    <h4>4. Automatic recovery (three-stage timeout)</h4>
+    <pre><code>Active ──leg A confirmed──▶ PartialExecuted ──leg B confirmed──▶ Executed
+                     │
+                     │ stage 0 timeout
+                     ▼
+                retry the failed leg (original direction, relaxed slippage retrySlippageBps)
+                     │
+                     │ stage 1 timeout (retry also failed)
+                     ▼
+                reverse-restore the filled leg (opposite direction, sell back amountOut)
+                     │
+                     │ reverse receipt → restore complete
+                     │ stage 2 timeout (reverse also failed) → give up</code></pre>
+    <p>The reverse receipt is identified by <strong>direction</strong>: the reverse leg's <code>isBuy</code> is opposite to the original leg, so reactive can tell "this is a restore receipt, not the original leg fill".</p>
+
+    <h4>Key state variables (Reactive side)</h4>
+    <table>
+      <thead><tr><th>Variable</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>slippageBps</code> / <code>retrySlippageBps</code></td><td>initial / relaxed slippage tolerance</td></tr>
+        <tr><td><code>legTimeout</code></td><td>timeout after single-leg confirmation (seconds), <code>0</code> = disabled</td></tr>
+        <tr><td><code>partialActive</code> / <code>partialOrderId</code></td><td>whether there is an in-flight single leg + order id</td></tr>
+        <tr><td><code>partialLegIsA</code></td><td>which leg was confirmed (true=A, false=B)</td></tr>
+        <tr><td><code>recoveryStage</code></td><td>0=single leg waiting for the other 1=retried 2=reverse-restored</td></tr>
+        <tr><td><code>partialAmountOut</code></td><td>the confirmed leg's <code>amountOut</code> (the amount to sell back)</td></tr>
+        <tr><td><code>legAExecuted[orderId]</code> / <code>legBExecuted[orderId]</code></td><td>whether each leg has been confirmed</td></tr>
+      </tbody>
+    </table>
+
+    <h4>Direction derivation</h4>
+    <p>At order creation the two chains' prices are recorded: <code>_aIsBuy = chainASqrtPriceX96 &lt; chainBSqrtPriceX96</code> (A cheaper → buy on A). Retry uses the <strong>original direction</strong>, reverse-restore uses the <strong>opposite direction</strong>, and receipt identification uses "whether the direction is opposite to the original leg".</p>
+
+    <h3>3. Link latency measurement</h3>
+    <p>The reactive side uses <strong>Lasna's <code>block.timestamp</code></strong> uniformly for all nodes (cross-chain clocks drift, so the reactive side is authoritative):</p>
+    <table>
+      <thead><tr><th>Timestamp</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>lastChainATimestamp</code></td><td>observed chain A's <code>Swap</code></td></tr>
+        <tr><td><code>lastChainBTimestamp</code></td><td>observed chain B's <code>Swap</code> (the trigger point)</td></tr>
+        <tr><td><code>lastTriggeredAt</code></td><td>order-creation (trigger) time</td></tr>
+        <tr><td><code>lastOrderExecutedAtA</code></td><td>received chain A's <code>OrderExecuted</code></td></tr>
+        <tr><td><code>lastOrderExecutedAtB</code></td><td>received chain B's <code>OrderExecuted</code></td></tr>
+      </tbody>
+    </table>
+    <p>Segment latencies:</p>
+    <pre><code>two-chain price arrival gap  = lastChainBTimestamp - lastChainATimestamp
+A leg execution + receipt    = lastOrderExecutedAtA - lastTriggeredAt
+B leg execution + receipt    = lastOrderExecutedAtB - lastTriggeredAt
+receipt gap between legs     = lastOrderExecutedAtB - lastOrderExecutedAtA</code></pre>
+    <blockquote>The callback side's <code>lastExecutedAt</code> is the <strong>destination chain</strong> clock, which drifts from the Lasna clock — reference only.</blockquote>
+
+    <h3>4. Lazy timeout (why not a timer)</h3>
+    <p>Reactive Network's <code>react()</code> is <strong>event-driven</strong>: it is only called when a subscribed event arrives; the system has no "wake me in N seconds" timer API. So the timeout check can only be <strong>hung at the end of each <code>react()</code></strong>, piggybacking on any new event (Swap / OrderExecuted) that arrives.</p>
+    <ul>
+      <li>This is not a "simplification", it's an inherent constraint of Reactive Network.</li>
+      <li>As long as there is on-chain activity (price changes, callback receipts), the check keeps happening; only a genuinely quiet period (no events at all) delays the timeout — but then there is also no new arbitrage signal to process.</li>
+      <li>For more timeliness, you could additionally subscribe to a chain's block events as a "heartbeat", but firing <code>react()</code> every block continuously consumes lREACT — not worth it for the demo.</li>
+    </ul>
+
+    <h3>5. Test coverage</h3>
+    <table>
+      <thead><tr><th>Test</th><th>Covers</th></tr></thead>
+      <tbody>
+        <tr><td><code>test_min_out_nonzero</code></td><td>slippage: minOut &gt; 0 and &lt; input amount</td></tr>
+        <tr><td><code>test_partial_executed_status</code></td><td>single leg → <code>PartialExecuted</code> + state variable recording</td></tr>
+        <tr><td><code>test_partial_both_legs_executed</code></td><td>both legs → <code>Executed</code></td></tr>
+        <tr><td><code>test_partial_timeout_retry_then_reverse</code></td><td>timeout → retry → reverse → reverse receipt restores</td></tr>
+        <tr><td><code>test_latency_timestamps</code></td><td><code>lastOrderExecutedAtA/B</code> recording</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</section>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    var btn = document.getElementById('lang-toggle');
+
+    function setLang(lang) {
+      var isEn = lang === 'en';
+      if (isEn) {
+        root.classList.add('en');
+        root.lang = 'en';
+        btn.textContent = '中文';
+      } else {
+        root.classList.remove('en');
+        root.lang = 'zh-CN';
+        btn.textContent = 'English';
+      }
+      try { localStorage.setItem('uniswap-v4-lang', lang); } catch (e) {}
+    }
+
+    btn.addEventListener('click', function () {
+      setLang(root.classList.contains('en') ? 'zh' : 'en');
+    });
+
+    var saved = null;
+    try { saved = localStorage.getItem('uniswap-v4-lang'); } catch (e) {}
+    if (saved === 'en') setLang('en');
+  })();
+</script>
+
+</body>
+</html>

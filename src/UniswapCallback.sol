@@ -54,6 +54,9 @@ contract UniswapCallback is AbstractCallback {
     IPoolManager.PoolKey public poolKey;
 
     mapping(uint256 => ITradeOrder.TradeOrder) public tradeOrders;
+    // 第 3 层幂等：按 orderId × 方向 防重放。原腿和反向腿是同一 orderId、相反方向，必须分开记，
+    // 否则反向复原会被误判成重放而 revert("replay")。
+    mapping(uint256 => mapping(bool => bool)) public executedOrders;
 
     uint256 public lastExecutedOrderId;
     bool public lastIsBuy;
@@ -128,6 +131,11 @@ contract UniswapCallback is AbstractCallback {
         onlyServiceProvider
         onlyCallbackSender(reactive_)
     {
+        // 第 3 层幂等：同一 orderId + 同一方向防重放（中继重试同一条指令时直接拒绝）。
+        // 置位在 swap 之前；若后续 revert，整个事务回滚，标记也回滚，失败后仍可重试。
+        require(!executedOrders[orderId_][isBuy_], "replay");
+        executedOrders[orderId_][isBuy_] = true;
+
         // 本链库存校验（付出去的那条腿必须有库存）
         address payToken = isBuy_ ? TOKEN1 : TOKEN0;
         require(IERC20(payToken).balanceOf(address(this)) >= amount_, "insufficient inventory");
