@@ -46,10 +46,12 @@ contract DemoPool {
     DemoToken public immutable token1;
     IPoolManager.PoolKey public poolKey;
     bytes32 public immutable poolId;
+    address public immutable OWNER;
 
     event PoolReady(bytes32 indexed poolId, address indexed token0, address indexed token1);
 
     constructor(address poolManager_, uint24 fee_, int24 tickSpacing_) {
+        OWNER = msg.sender;
         poolManager = IPoolManager(poolManager_);
         DemoToken a = new DemoToken("DemoToken0", "DT0");
         DemoToken b = new DemoToken("DemoToken1", "DT1");
@@ -69,6 +71,13 @@ contract DemoPool {
         token0.approve(address(poolManager), type(uint256).max);
         token1.approve(address(poolManager), type(uint256).max);
         emit PoolReady(poolId, address(token0), address(token1));
+    }
+
+    /// 把 token0/token1 转给目标地址（用于给 callback 喂库存）。
+    function withdraw(address to, uint256 amount0, uint256 amount1) external {
+        require(msg.sender == OWNER, "not owner");
+        token0.transfer(to, amount0);
+        token1.transfer(to, amount1);
     }
 
     function addLiquidity(int24 tickLower_, int24 tickUpper_, int256 liquidityDelta_) external {

@@ -80,15 +80,21 @@ contract DeployReactive is Script {
     }
 }
 
-/// ⑤ 单链：部署回调（用各自链的 CALLBACK_PROXY）
+/// ⑤ 单链：部署回调（用各自链的 CALLBACK_PROXY + 池配置）
 contract DeployCallback is ChainScript {
     function run() external {
         address proxy = _envAddr("_CALLBACK_PROXY");
         address reactive = vm.envAddress("REACTIVE_ADDR");
+        address pm = _envAddr("_POOL_MANAGER");
+        DemoPool pool = DemoPool(_envAddr("_POOL_ADDR"));
+        uint24 fee = uint24(vm.envOr("POOL_FEE", uint256(3000)));
+        int24 tickSpacing = int24(int256(vm.envOr("TICK_SPACING", uint256(60))));
         uint256 fund = vm.envOr("CALLBACK_FUND", uint256(0.02 ether));
 
         vm.startBroadcast();
-        UniswapCallback c = new UniswapCallback{ value: fund }(IPayable(payable(proxy)), reactive);
+        UniswapCallback c = new UniswapCallback{ value: fund }(
+            IPayable(payable(proxy)), reactive, pm, address(pool.token0()), address(pool.token1()), fee, tickSpacing
+        );
         vm.stopBroadcast();
         console.log("CHAIN", _chain());
         console.log("CALLBACK_ADDR", address(c));

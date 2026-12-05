@@ -18,7 +18,7 @@ contract UniswapReactive is AbstractReactive {
     uint256 private constant SWAP_TOPIC_0 =
         0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f;
     uint256 public constant ORDER_ACTIVATED_TOPIC_0 = uint256(keccak256("OrderActivated(uint256)"));
-    uint256 public constant ORDER_EXECUTED_TOPIC_0 = uint256(keccak256("OrderExecuted(uint256)"));
+    uint256 public constant ORDER_EXECUTED_TOPIC_0 = uint256(keccak256("OrderExecuted(uint256,bool,uint256,uint256)"));
     uint256 public constant ORDER_TERMINATED_TOPIC_0 = uint256(keccak256("OrderTerminated(uint256)"));
     uint256 public constant ORDER_PAUSED_TOPIC_0 = uint256(keccak256("OrderPaused(uint256)"));
     uint256 public constant ORDER_RESUMED_TOPIC_0 = uint256(keccak256("OrderResumed(uint256)"));
@@ -38,8 +38,18 @@ contract UniswapReactive is AbstractReactive {
     uint256 public nextOrderId;
 
     uint256 public cooldown; // 冷却时长（秒），owner 可设；值暂搁置，默认 0 = 不冷却
+    uint256 public minSpreadBps; // 触发套利所需的最小相对价差（bps，1=0.01%）；0=任何价差都触发
+    uint256 public capTrade; // 单次购买量（demo 固定；后续由链下按 Δx* 下发）
+    uint256 public safetyLine; // 每条链每代币的最小库存（demo 固定）
+    // 双边库存（Reactive 镜像：owner 初始化，_onCallbackEvent 按成交额更新）
+    uint256 public inventory0_A;
+    uint256 public inventory1_A;
+    uint256 public inventory0_B;
+    uint256 public inventory1_B;
+    bool public rebalanceNeeded; // 安全线触及后置 true；operator 跨链调拨后 setInventory 重置
     uint256 public lastTriggeredAt; // 上次触发时间（在途 + 冷却共用）
     uint256 public executedCount; // 收到 OrderExecuted 的次数（两条链各一次，一轮套利 = +2）
+    uint256 public callbackGasLimit; // 投递 callback 的 gasLimit；Sepolia 社区 PoolManager swap ~1.1M，默认 3M
 
     // react() 调用观测（诊断用）：lastReactBlockNumber==0 表示 react 从未被调
     uint256 public lastReactBlockNumber;
@@ -76,6 +86,7 @@ contract UniswapReactive is AbstractReactive {
         CHAIN_B_ID = chainBId_;
         POOL_MANAGER_B = poolManagerB_;
         POOL_ID_B = poolIdB_;
+        callbackGasLimit = 3_000_000;
 
         SYSTEM.subscribe(CHAIN_A_ID, POOL_MANAGER_A, SWAP_TOPIC_0, uint256(POOL_ID_A), REACTIVE_IGNORE, REACTIVE_IGNORE);
         SYSTEM.subscribe(CHAIN_B_ID, POOL_MANAGER_B, SWAP_TOPIC_0, uint256(POOL_ID_B), REACTIVE_IGNORE, REACTIVE_IGNORE);
@@ -98,6 +109,44 @@ contract UniswapReactive is AbstractReactive {
     /// 设置冷却时长（秒）。值暂搁置，待实测跨链延迟后再定。
     function setCooldown(uint256 cooldown_) external onlyOwner {
         cooldown = cooldown_;
+    }
+
+    /// 设置触发套利所需的最小相对价差（bps，1=0.01%）。由链下脚本计算后下发。
+    function setMinSpreadBps(uint256 minSpreadBps_) external onlyOwner {
+        minSpreadBps = minSpreadBps_;
+    }
+
+    /// 设置单次购买量（token0 数量）。demo 固定，后续由链下按 Δx* 下发。
+    function setCapTrade(uint256 capTrade_) external onlyOwner {
+        capTrade = capTrade_;
+    }
+
+    /// 设置每条链每代币的最小库存（安全线）。
+    function setSafetyLine(uint256 safetyLine_) external onlyOwner {
+        safetyLine = safetyLine_;
+    }
+
+    /// 设置投递 callback 的 gasLimit（默认 3M；Sepolia 社区 PoolManager 每笔 swap ~1.1M）。
+    function setCallbackGasLimit(uint256 gasLimit_) external onlyOwner {
+        callbackGasLimit = gasLimit_;
+    }
+
+    /// 初始化双边库存（owner 设置，与 callback 实际持仓一致）。
+    function setInventory(uint256 i0A, uint256 i1A, uint256 i0B, uint256 i1B) external onlyOwner {
+        inventory0_A = i0A;
+        inventory1_A = i1A;
+        inventory0_B = i0B;
+        inventory1_B = i1B;
+        rebalanceNeeded = false;
+    }
+
+    /// 当前相对价差（bps）：|priceX192_A - priceX192_B| / min(...) × 10000
+    function spreadBps() public view returns (uint256) {
+        uint256 pa = uint256(lastChainASqrtPriceX96) * uint256(lastChainASqrtPriceX96);
+        uint256 pb = uint256(lastChainBSqrtPriceX96) * uint256(lastChainBSqrtPriceX96);
+        uint256 diff = pa > pb ? pa - pb : pb - pa;
+        uint256 base = pa < pb ? pa : pb;
+        return diff * 10000 / base;
     }
 
     /// 余额不足导致订阅暂停时，充值后调用：还清债务 + 重新订阅。
@@ -165,6 +214,7 @@ contract UniswapReactive is AbstractReactive {
         if (callbackA == address(0) || callbackB == address(0)) return;
         if (lastChainASqrtPriceX96 == 0 || lastChainBSqrtPriceX96 == 0) return; // 两条链都观察到价格
         if (lastChainASqrtPriceX96 == lastChainBSqrtPriceX96) return; // 无价差
+        if (spreadBps() < minSpreadBps) return; // 未达最小价差阈值
         // 最近一单被 owner Paused/Terminated → 不触发
         if (nextOrderId > 0) {
             ITradeOrder.OrderStatus s = tradeOrders[nextOrderId - 1].status;
@@ -172,6 +222,16 @@ contract UniswapReactive is AbstractReactive {
         }
         // 冷却中（在途 + 冷却）→ 不触发；首次触发 lastTriggeredAt==0 不拦
         if (lastTriggeredAt > 0 && block.timestamp < lastTriggeredAt + cooldown) return;
+
+        // 库存安全线检查（demo 简化：价格≈1，所需 = capTrade）
+        uint256 amount = capTrade;
+        if (lastChainASqrtPriceX96 < lastChainBSqrtPriceX96) {
+            if (inventory1_A < safetyLine + amount) return; // 链 A 买需付 token1
+            if (inventory0_B < safetyLine + amount) return; // 链 B 卖需有 token0
+        } else {
+            if (inventory1_B < safetyLine + amount) return;
+            if (inventory0_A < safetyLine + amount) return;
+        }
 
         uint256 orderId = nextOrderId++;
         tradeOrders[orderId] = ITradeOrder.TradeOrder({
@@ -190,23 +250,26 @@ contract UniswapReactive is AbstractReactive {
 
         // 便宜链买入，贵链卖出
         if (lastChainASqrtPriceX96 < lastChainBSqrtPriceX96) {
-            _fireExecute(orderId, CHAIN_A_ID, callbackA, true);
-            _fireExecute(orderId, CHAIN_B_ID, callbackB, false);
+            _fireExecute(orderId, CHAIN_A_ID, callbackA, true, amount);
+            _fireExecute(orderId, CHAIN_B_ID, callbackB, false, amount);
             emit ArbitrageTriggered(orderId, CHAIN_A_ID, CHAIN_B_ID);
         } else {
-            _fireExecute(orderId, CHAIN_B_ID, callbackB, true);
-            _fireExecute(orderId, CHAIN_A_ID, callbackA, false);
+            _fireExecute(orderId, CHAIN_B_ID, callbackB, true, amount);
+            _fireExecute(orderId, CHAIN_A_ID, callbackA, false, amount);
             emit ArbitrageTriggered(orderId, CHAIN_B_ID, CHAIN_A_ID);
         }
     }
 
-    function _fireExecute(uint256 orderId_, uint256 chainId_, address cb_, bool isBuy_) internal {
-        bytes memory payload = abi.encodeWithSignature("execute(address,uint256,bool)", address(0), orderId_, isBuy_);
+    function _fireExecute(uint256 orderId_, uint256 chainId_, address cb_, bool isBuy_, uint256 amount_) internal {
+        bytes memory payload =
+            abi.encodeWithSignature("execute(address,uint256,bool,uint256,uint256)", address(0), orderId_, isBuy_, amount_, 0);
+        // gasLimit 必须盖过目标链 callback 的 execute 实际 gas：Sepolia 社区 PoolManager 每笔 swap ~1.1M，
+        // 实测 execute 约 1.04M~1.14M；Unichain 轻（~0.15M）。默认 3M 留余量（含冷存储 + proxy 转发）。
         SYSTEM.requestCallbackV_1_0(
             ISystemContract.CallbackConfiguration_V_1_0({
                 chainId: chainId_,
                 recipient: cb_,
-                gasLimit: 1_000_000,
+                gasLimit: uint64(callbackGasLimit),
                 payload: payload
             })
         );
@@ -225,6 +288,25 @@ contract UniswapReactive is AbstractReactive {
         } else if (log_.topic0 == ORDER_EXECUTED_TOPIC_0) {
             s = ITradeOrder.OrderStatus.Executed;
             executedCount++;
+            (bool isBuy, uint256 amountIn, uint256 amountOut) = abi.decode(log_.data, (bool, uint256, uint256));
+            if (log_.chainId == CHAIN_A_ID) {
+                if (isBuy) {
+                    inventory0_A += amountOut;
+                    inventory1_A -= amountIn;
+                } else {
+                    inventory0_A -= amountIn;
+                    inventory1_A += amountOut;
+                }
+            } else if (log_.chainId == CHAIN_B_ID) {
+                if (isBuy) {
+                    inventory0_B += amountOut;
+                    inventory1_B -= amountIn;
+                } else {
+                    inventory0_B -= amountIn;
+                    inventory1_B += amountOut;
+                }
+            }
+            _checkRebalance();
         } else if (log_.topic0 == ORDER_TERMINATED_TOPIC_0) {
             s = ITradeOrder.OrderStatus.Terminated;
         } else if (log_.topic0 == ORDER_PAUSED_TOPIC_0) {
@@ -236,5 +318,14 @@ contract UniswapReactive is AbstractReactive {
         }
         o.status = s;
         emit OrderStatusMirrored(orderId, s);
+    }
+
+    /// 库存跌破安全线时置 rebalanceNeeded（operator 跨链调拨后 setInventory 重置）。
+    function _checkRebalance() internal {
+        if (
+            inventory0_A < safetyLine || inventory1_A < safetyLine || inventory0_B < safetyLine || inventory1_B < safetyLine
+        ) {
+            rebalanceNeeded = true;
+        }
     }
 }

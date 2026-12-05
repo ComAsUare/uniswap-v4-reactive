@@ -22,8 +22,8 @@ Sepolia (11155111)              Lasna                Unichain Sepolia (1301)
 | `src/interfaces/ITradeOrder.sol` | 共享 `OrderStatus` 枚举 + `TradeOrder` 结构（Reactive / Callback 同一份） |
 | `src/DemoToken.sol` | 最小 ERC20，mint 100 万给部署者 |
 | `src/DemoPool.sol` | 部署 2 个 token、`initialize` 建池、`addLiquidity`、`swap`；实现 v4 的 lock/settle/take |
-| `src/UniswapReactive.sol` | 双链监听 + 分流 + 快照记录（价格/流动性/时间戳）+ 价差触发 + 状态筛选 + 冷却 + 订单状态镜像 + 观测变量 |
-| `src/UniswapCallback.sol` | 共享 TradeOrder；owner 改状态（activate/pause/resume/terminate）发事件；reactive 触发 execute |
+| `src/UniswapReactive.sol` | 双链监听 + 分流 + 快照记录 + 价差阈值触发 + 购买量/安全线 + 双边库存镜像 + 再平衡标志 + 订单状态镜像 + 观测变量 |
+| `src/UniswapCallback.sol` | 共享 TradeOrder；owner 改状态（activate/pause/resume/terminate）发事件；reactive 触发 execute 执行真实 V4 买入/卖出 |
 
 ## 订单状态机
 

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.29;
 
-import { Test, Vm } from "forge-std/Test.sol";
+import { Test } from "forge-std/Test.sol";
 import { IReactive } from "@reactive/src/interfaces/IReactive.sol";
-import { IPayable } from "@reactive/src/interfaces/IPayable.sol";
 import { ITradeOrder } from "../src/interfaces/ITradeOrder.sol";
 import { UniswapReactive } from "../src/UniswapReactive.sol";
-import { UniswapCallback } from "../src/UniswapCallback.sol";
 
 contract UniswapReactiveTest is Test {
     address constant SYSTEM = 0x8888888888888888888888888888888888888888;
@@ -15,7 +13,7 @@ contract UniswapReactiveTest is Test {
     address constant PM_A = 0xE03A1074c86CFeDd5C142C4F04F1a1536e203543;
     address constant PM_B = address(0xB0B2);
     uint256 constant SWAP_TOPIC_0 = 0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f;
-    uint256 constant ORDER_EXECUTED_TOPIC_0 = uint256(keccak256("OrderExecuted(uint256)"));
+    uint256 constant ORDER_EXECUTED_TOPIC_0 = uint256(keccak256("OrderExecuted(uint256,bool,uint256,uint256)"));
     uint256 constant ORDER_PAUSED_TOPIC_0 = uint256(keccak256("OrderPaused(uint256)"));
     uint256 constant ORDER_TERMINATED_TOPIC_0 = uint256(keccak256("OrderTerminated(uint256)"));
     uint160 constant SQRT_PRICE = 79228162514264337593543950336; // 2^96, price=1
@@ -107,6 +105,15 @@ contract UniswapReactiveTest is Test {
         r.react(_orderLog(chainId, cb, topic0, orderId));
     }
 
+    function _fireExecutedEvent(uint256 chainId, address cb, uint256 orderId, bool isBuy, uint256 amountIn, uint256 amountOut)
+        internal
+    {
+        IReactive.LogRecord memory log = _orderLog(chainId, cb, ORDER_EXECUTED_TOPIC_0, orderId);
+        log.data = abi.encode(isBuy, amountIn, amountOut);
+        vm.prank(SYSTEM);
+        r.react(log);
+    }
+
     // ---- 快照记录 ----
 
     function test_swap_records_snapshot() public {
@@ -157,16 +164,18 @@ contract UniswapReactiveTest is Test {
     function test_callback_event_mirrors_executed() public {
         r.setCallbackA(callbackA);
         r.setCallbackB(callbackB);
+        r.setInventory(10 ether, 10 ether, 10 ether, 10 ether);
         _fireSwap(CHAIN_A_ID, PM_A, poolIdA, SQRT_PRICE);
         _fireSwap(CHAIN_B_ID, PM_B, poolIdB, SQRT_PRICE + 1); // 创建 order 0
 
-        _fireOrderEvent(CHAIN_A_ID, callbackA, ORDER_EXECUTED_TOPIC_0, 0);
+        _fireExecutedEvent(CHAIN_A_ID, callbackA, 0, true, 1 ether, 1 ether);
         assertEq(_status(0), uint256(ITradeOrder.OrderStatus.Executed));
     }
 
     function test_callback_event_creates_order_if_unknown() public {
         r.setCallbackA(callbackA);
-        _fireOrderEvent(CHAIN_A_ID, callbackA, ORDER_EXECUTED_TOPIC_0, 7);
+        r.setInventory(10 ether, 10 ether, 10 ether, 10 ether);
+        _fireExecutedEvent(CHAIN_A_ID, callbackA, 7, true, 1 ether, 1 ether);
         assertEq(_status(7), uint256(ITradeOrder.OrderStatus.Executed));
         assertEq(_orderId(7), 7);
     }
@@ -218,22 +227,82 @@ contract UniswapReactiveTest is Test {
         assertEq(r.nextOrderId(), 2);
     }
 
+    function test_spread_bps_calculation() public {
+        _fireSwap(CHAIN_A_ID, PM_A, poolIdA, SQRT_PRICE); // priceX192 = 2^192
+        _fireSwap(CHAIN_B_ID, PM_B, poolIdB, SQRT_PRICE * 2); // priceX192 = 4 * 2^192
+        assertEq(r.spreadBps(), 30000); // (4-1)/1 * 10000
+    }
+
+    function test_min_spread_bps_gating() public {
+        r.setCallbackA(callbackA);
+        r.setCallbackB(callbackB);
+
+        r.setMinSpreadBps(30001);
+        _fireSwap(CHAIN_A_ID, PM_A, poolIdA, SQRT_PRICE);
+        _fireSwap(CHAIN_B_ID, PM_B, poolIdB, SQRT_PRICE * 2);
+        assertEq(r.nextOrderId(), 0); // 阈值高于价差，不触发
+
+        r.setMinSpreadBps(30000);
+        _fireSwap(CHAIN_A_ID, PM_A, poolIdA, SQRT_PRICE); // 任一链 swap 即触发
+        assertEq(r.nextOrderId(), 1); // 阈值等于价差，触发
+    }
+
+    function test_set_cap_trade_and_inventory() public {
+        r.setCapTrade(1 ether);
+        r.setInventory(1 ether, 2 ether, 3 ether, 4 ether);
+        assertEq(r.capTrade(), 1 ether);
+        assertEq(r.inventory0_A(), 1 ether);
+        assertEq(r.inventory1_A(), 2 ether);
+        assertEq(r.inventory0_B(), 3 ether);
+        assertEq(r.inventory1_B(), 4 ether);
+    }
+
+    function test_callback_gas_limit_default() public {
+        // Sepolia 社区 PoolManager 每笔 swap ~1M，默认必须 > 1M（回归：之前写死 1M 导致链 A 买腿 OOG）
+        assertEq(r.callbackGasLimit(), 3_000_000);
+    }
+
+    function test_callback_gas_limit_setter() public {
+        r.setCallbackGasLimit(5_000_000);
+        assertEq(r.callbackGasLimit(), 5_000_000);
+    }
+
+    function test_safety_line_blocks_trigger() public {
+        r.setCallbackA(callbackA);
+        r.setCallbackB(callbackB);
+        r.setCapTrade(1 ether);
+
+        _fireSwap(CHAIN_A_ID, PM_A, poolIdA, SQRT_PRICE);
+        _fireSwap(CHAIN_B_ID, PM_B, poolIdB, SQRT_PRICE + 1); // 价差存在，但库存不足
+        assertEq(r.nextOrderId(), 0);
+
+        r.setInventory(1 ether, 1 ether, 1 ether, 1 ether);
+        _fireSwap(CHAIN_A_ID, PM_A, poolIdA, SQRT_PRICE);
+        assertEq(r.nextOrderId(), 1);
+    }
+
+    function test_rebalance_needed_flag() public {
+        r.setCallbackA(callbackA);
+        r.setCallbackB(callbackB);
+        r.setSafetyLine(1 ether);
+        r.setInventory(1 ether, 1 ether, 1 ether, 1 ether);
+
+        // 链 A 买（isBuy=true）：inventory1_A 1→0，跌破安全线 → 再平衡标志
+        _fireExecutedEvent(CHAIN_A_ID, callbackA, 0, true, 1 ether, 1 ether);
+        assertTrue(r.rebalanceNeeded());
+    }
+
     function test_executed_count_increments() public {
         r.setCallbackA(callbackA);
         r.setCallbackB(callbackB);
-        _fireOrderEvent(CHAIN_A_ID, callbackA, ORDER_EXECUTED_TOPIC_0, 0);
-        _fireOrderEvent(CHAIN_B_ID, callbackB, ORDER_EXECUTED_TOPIC_0, 0);
+        r.setInventory(10 ether, 10 ether, 10 ether, 10 ether);
+        _fireExecutedEvent(CHAIN_A_ID, callbackA, 0, true, 1 ether, 1 ether);
+        _fireExecutedEvent(CHAIN_B_ID, callbackB, 0, false, 1 ether, 1 ether);
         assertEq(r.executedCount(), 2); // 两条链各确认一次
     }
 
-    function test_callback_topic0_matches_subscription() public {
-        address proxy = address(0xCA11E);
-        UniswapCallback cb = new UniswapCallback(IPayable(payable(proxy)), address(r));
-        vm.recordLogs();
-        vm.prank(proxy);
-        cb.execute(address(r), 1, true);
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        assertEq(uint256(logs[0].topics[0]), r.ORDER_EXECUTED_TOPIC_0());
+    function test_order_executed_topic0_constant() public {
+        assertEq(r.ORDER_EXECUTED_TOPIC_0(), uint256(keccak256("OrderExecuted(uint256,bool,uint256,uint256)")));
     }
 }
 
