@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <rect width="1920" height="1080" fill="#0b0b0b"/>
+
+  <text x="960" y="160" text-anchor="middle" fill="#338ced" font-size="26" letter-spacing="6" font-weight="600">HIGHLIGHT 01 / 03</text>
+
+  <text x="960" y="270" text-anchor="middle" font-size="62" font-weight="700">
+    <tspan fill="#338ced">01</tspan><tspan fill="#efefef"> · Threshold calculation</tspan>
+  </text>
+
+  <g>
+    <rect x="280" y="340" width="1360" height="560" rx="20" fill="#191919" stroke="rgba(255,255,255,0.10)" stroke-width="1.5"/>
+    <rect x="280" y="340" width="1360" height="6" rx="3" fill="#338ced"/>
+
+    <circle cx="352" cy="474" r="9" fill="#338ced"/>
+    <text x="382" y="484" fill="#c6c6c6" font-size="36">off-chain script reads live gas + fee costs</text>
+
+    <circle cx="352" cy="574" r="9" fill="#338ced"/>
+    <text x="382" y="584" fill="#c6c6c6" font-size="36">turns total cost into a min spread (bps)</text>
+
+    <circle cx="352" cy="674" r="9" fill="#338ced"/>
+    <text x="382" y="684" fill="#c6c6c6" font-size="36">on-chain O(1) spread check</text>
+
+    <circle cx="352" cy="774" r="9" fill="#338ced"/>
+    <text x="382" y="784" fill="#c6c6c6" font-size="36">fires only when profitable</text>
+
+    <rect x="340" y="834" width="1240" height="70" rx="12" fill="#0b0b0b"/>
+    <text x="960" y="879" text-anchor="middle" fill="#9c9c9c" font-size="28" font-family="ui-monospace, Menlo, monospace">minSpreadBps = cost / notional × 10000 + dexFee</text>
+  </g>
+
+  <text x="960" y="980" text-anchor="middle" fill="#666666" font-size="24" letter-spacing="1">DECIDED OFF-CHAIN · ENFORCED ON-CHAIN</text>
+</svg>

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <rect width="1920" height="1080" fill="#0b0b0b"/>
+
+  <text x="960" y="150" text-anchor="middle" fill="#efefef" font-size="52" font-weight="700">Test results</text>
+  <text x="960" y="196" text-anchor="middle" fill="#9c9c9c" font-size="28">Fully tested, and measured end-to-end on a live cross-chain round</text>
+
+  <!-- Left: hero stat -->
+  <g>
+    <rect x="80" y="300" width="600" height="640" rx="16" fill="#191919" stroke="rgba(255,255,255,0.10)" stroke-width="1.5"/>
+    <text x="380" y="470" text-anchor="middle" fill="#efefef" font-size="176" font-weight="700">38</text>
+    <text x="380" y="528" text-anchor="middle" fill="#9c9c9c" font-size="34">tests passing</text>
+    <text x="380" y="590" text-anchor="middle" fill="#c6c6c6" font-size="28">35 unit · 3 fork</text>
+
+    <circle cx="240" cy="686" r="16" fill="#0aac23"/>
+    <path d="M232 686 l6 6 l12 -13" stroke="#ffffff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="272" y="695" fill="#c6c6c6" font-size="28">full loop ran end-to-end</text>
+
+    <text x="380" y="790" text-anchor="middle" fill="#9c9c9c" font-size="26">unit: threshold · idempotency ·</text>
+    <text x="380" y="826" text-anchor="middle" fill="#9c9c9c" font-size="26">single-leg recovery · inventory</text>
+  </g>
+
+  <!-- Right: latency bar chart -->
+  <g>
+    <text x="760" y="360" fill="#efefef" font-size="34" font-weight="600">Callback leg latency</text>
+    <text x="760" y="400" fill="#9c9c9c" font-size="24">trigger → receipt · one real cross-chain round (seconds)</text>
+
+    <!-- gridlines + baseline -->
+    <g stroke="#303030" stroke-width="1">
+      <line x1="1060" y1="420" x2="1060" y2="690"/>
+      <line x1="1220" y1="420" x2="1220" y2="690"/>
+      <line x1="1380" y1="420" x2="1380" y2="690"/>
+      <line x1="1540" y1="420" x2="1540" y2="690"/>
+      <line x1="1700" y1="420" x2="1700" y2="690"/>
+    </g>
+    <line x1="1060" y1="420" x2="1060" y2="690" stroke="#474747" stroke-width="2"/>
+
+    <!-- Sepolia (L1): 13s -->
+    <text x="1030" y="512" text-anchor="end" fill="#efefef" font-size="30">Sepolia (L1)</text>
+    <rect x="1060" y="470" width="520" height="64" rx="4" fill="#338ced"/>
+    <text x="1604" y="512" fill="#efefef" font-size="30" font-weight="600">13 s</text>
+
+    <!-- Unichain (L2): 2s -->
+    <text x="1030" y="644" text-anchor="end" fill="#efefef" font-size="30">Unichain (L2)</text>
+    <rect x="1060" y="602" width="80" height="64" rx="4" fill="#338ced"/>
+    <text x="1164" y="644" fill="#efefef" font-size="30" font-weight="600">2 s</text>
+
+    <!-- axis ticks -->
+    <g fill="#9c9c9c" font-size="22" text-anchor="middle">
+      <text x="1060" y="740">0</text>
+      <text x="1220" y="740">4</text>
+      <text x="1380" y="740">8</text>
+      <text x="1540" y="740">12</text>
+      <text x="1700" y="740">16</text>
+    </g>
+    <text x="1380" y="782" text-anchor="middle" fill="#9c9c9c" font-size="22">seconds (smaller = faster)</text>
+
+    <!-- callout -->
+    <rect x="760" y="840" width="1080" height="84" rx="12" fill="#191919" stroke="rgba(255,255,255,0.10)" stroke-width="1.5"/>
+    <text x="796" y="892" fill="#efefef" font-size="30">Unichain (L2) completes <tspan fill="#338ced" font-weight="700">≈ 11 s faster</tspan> than Sepolia (L1)</text>
+  </g>
+
+  <text x="960" y="1010" text-anchor="middle" fill="#666666" font-size="24" letter-spacing="1">MEASURED WITH LASNA block.timestamp · TARGET CHAIN GAS VERIFIED</text>
+</svg>

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="30%" r="75%">
+      <stop offset="0%" stop-color="#16233a"/>
+      <stop offset="55%" stop-color="#0e0f14"/>
+      <stop offset="100%" stop-color="#0b0b0b"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#glow)"/>
+
+  <text x="960" y="360" text-anchor="middle" fill="#efefef" font-size="58" font-weight="700">Signal → Decision → Execution → Recovery</text>
+  <text x="960" y="452" text-anchor="middle" fill="#c6c6c6" font-size="38">A complete cross-chain arbitrage loop — all on-chain.</text>
+
+  <line x1="760" y1="520" x2="1160" y2="520" stroke="#338ced" stroke-width="3"/>
+
+  <text x="960" y="620" text-anchor="middle" fill="#9c9c9c" font-size="32">uniswap-v4-arbitrage · Reactive Network</text>
+
+  <text x="960" y="800" text-anchor="middle" fill="#efefef" font-size="52" font-weight="700">Thank you</text>
+</svg>

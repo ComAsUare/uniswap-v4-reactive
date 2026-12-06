@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <rect width="1920" height="1080" fill="#0b0b0b"/>
+
+  <text x="960" y="150" text-anchor="middle" fill="#efefef" font-size="52" font-weight="700">Three things make it robust</text>
+  <text x="960" y="196" text-anchor="middle" fill="#9c9c9c" font-size="28">Decision, execution, and recovery — engineered for a real chain</text>
+
+  <!-- Card 1 -->
+  <g>
+    <rect x="80" y="320" width="560" height="600" rx="16" fill="#191919" stroke="rgba(255,255,255,0.10)" stroke-width="1.5"/>
+    <rect x="80" y="320" width="560" height="6" rx="3" fill="#338ced"/>
+    <circle cx="136" cy="410" r="28" fill="#338ced"/>
+    <text x="136" y="420" text-anchor="middle" fill="#ffffff" font-size="28" font-weight="700">01</text>
+    <text x="184" y="422" fill="#efefef" font-size="32" font-weight="600">Threshold calculation</text>
+
+    <circle cx="120" cy="498" r="7" fill="#338ced"/>
+    <text x="146" y="506" fill="#c6c6c6" font-size="24">off-chain gas → cost model</text>
+    <circle cx="120" cy="560" r="7" fill="#338ced"/>
+    <text x="146" y="568" fill="#c6c6c6" font-size="24">costs → min spread (bps)</text>
+    <circle cx="120" cy="622" r="7" fill="#338ced"/>
+    <text x="146" y="630" fill="#c6c6c6" font-size="24">on-chain O(1) spread check</text>
+    <circle cx="120" cy="684" r="7" fill="#338ced"/>
+    <text x="146" y="692" fill="#c6c6c6" font-size="24">fires only when profitable</text>
+
+    <rect x="120" y="760" width="480" height="108" rx="12" fill="#0b0b0b"/>
+    <text x="146" y="800" fill="#9c9c9c" font-size="20">gas · reactive fees · proxy pricing</text>
+    <text x="146" y="840" fill="#9c9c9c" font-size="20">bridge + risk → minSpreadBps</text>
+  </g>
+
+  <!-- Card 2 -->
+  <g>
+    <rect x="680" y="320" width="560" height="600" rx="16" fill="#191919" stroke="rgba(255,255,255,0.10)" stroke-width="1.5"/>
+    <rect x="680" y="320" width="560" height="6" rx="3" fill="#e76624"/>
+    <circle cx="736" cy="410" r="28" fill="#e76624"/>
+    <text x="736" y="420" text-anchor="middle" fill="#ffffff" font-size="28" font-weight="700">02</text>
+    <text x="784" y="422" fill="#efefef" font-size="32" font-weight="600">Idempotency</text>
+
+    <circle cx="720" cy="498" r="7" fill="#e76624"/>
+    <text x="746" y="506" fill="#c6c6c6" font-size="24">three complementary layers</text>
+    <circle cx="720" cy="560" r="7" fill="#e76624"/>
+    <text x="746" y="568" fill="#c6c6c6" font-size="24">eventId dedup — replayed logs</text>
+    <circle cx="720" cy="622" r="7" fill="#e76624"/>
+    <text x="746" y="630" fill="#c6c6c6" font-size="24">cooldown — blocks re-trigger</text>
+    <circle cx="720" cy="684" r="7" fill="#e76624"/>
+    <text x="746" y="692" fill="#c6c6c6" font-size="24">replay guard — before swap</text>
+
+    <rect x="720" y="760" width="480" height="108" rx="12" fill="#0b0b0b"/>
+    <text x="746" y="800" fill="#9c9c9c" font-size="20">keccak256(chainId, txHash, logIndex)</text>
+    <text x="746" y="840" fill="#9c9c9c" font-size="20">at-most-once trade</text>
+  </g>
+
+  <!-- Card 3 -->
+  <g>
+    <rect x="1280" y="320" width="560" height="600" rx="16" fill="#191919" stroke="rgba(255,255,255,0.10)" stroke-width="1.5"/>
+    <rect x="1280" y="320" width="560" height="6" rx="3" fill="#00a888"/>
+    <circle cx="1336" cy="410" r="28" fill="#00a888"/>
+    <text x="1336" y="420" text-anchor="middle" fill="#ffffff" font-size="28" font-weight="700">03</text>
+    <text x="1384" y="422" fill="#efefef" font-size="32" font-weight="600">Single-leg recovery</text>
+
+    <circle cx="1320" cy="498" r="7" fill="#00a888"/>
+    <text x="1346" y="506" fill="#c6c6c6" font-size="24">non-atomic legs → partial state</text>
+    <circle cx="1320" cy="560" r="7" fill="#00a888"/>
+    <text x="1346" y="568" fill="#c6c6c6" font-size="24">slippage protection (minOut)</text>
+    <circle cx="1320" cy="622" r="7" fill="#00a888"/>
+    <text x="1346" y="630" fill="#c6c6c6" font-size="24">lazy timeout → retry</text>
+    <circle cx="1320" cy="684" r="7" fill="#00a888"/>
+    <text x="1346" y="692" fill="#c6c6c6" font-size="24">reverse the good leg</text>
+
+    <rect x="1320" y="760" width="480" height="108" rx="12" fill="#0b0b0b"/>
+    <text x="1346" y="800" fill="#9c9c9c" font-size="20">retry → reverse → settle</text>
+    <text x="1346" y="840" fill="#9c9c9c" font-size="20">inventory restored automatically</text>
+  </g>
+
+  <text x="960" y="1000" text-anchor="middle" fill="#666666" font-size="24" letter-spacing="1">EACH HIGHLIGHT IS BACKED BY UNIT + FORK TESTS</text>
+</svg>

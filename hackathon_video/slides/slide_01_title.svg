@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="26%" r="75%">
+      <stop offset="0%" stop-color="#16233a"/>
+      <stop offset="55%" stop-color="#0e0f14"/>
+      <stop offset="100%" stop-color="#0b0b0b"/>
+    </radialGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#338ced"/>
+      <stop offset="100%" stop-color="#00a888"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1920" height="1080" fill="url(#glow)"/>
+
+  <!-- subtle top rule -->
+  <rect x="0" y="0" width="1920" height="6" fill="url(#accent)"/>
+
+  <!-- kicker -->
+  <text x="960" y="330" text-anchor="middle" fill="#338ced" font-size="30" letter-spacing="8" font-weight="600">REACTIVE NETWORK · UNISWAP V4 · HACKATHON</text>
+
+  <!-- title -->
+  <text x="960" y="470" text-anchor="middle" fill="#efefef" font-size="104" font-weight="700">uniswap-v4-arbitrage</text>
+
+  <!-- subtitle -->
+  <text x="960" y="556" text-anchor="middle" fill="#9c9c9c" font-size="40" font-weight="400">Cross-chain arbitrage, fully on-chain</text>
+
+  <!-- one-liner -->
+  <text x="960" y="646" text-anchor="middle" fill="#efefef" font-size="34" font-weight="400">A single reactive contract watches Uniswap V4 swaps on two chains —</text>
+  <text x="960" y="694" text-anchor="middle" fill="#efefef" font-size="34" font-weight="400">and buys low / sells high the moment a spread appears.</text>
+
+  <!-- chain pills -->
+  <g font-size="28" font-weight="600">
+    <rect x="700" y="780" width="250" height="64" rx="32" fill="#191919" stroke="#338ced" stroke-width="2"/>
+    <text x="825" y="821" text-anchor="middle" fill="#efefef">Sepolia · L1</text>
+
+    <rect x="970" y="780" width="250" height="64" rx="32" fill="#191919" stroke="#00a888" stroke-width="2"/>
+    <text x="1095" y="821" text-anchor="middle" fill="#efefef">Unichain · L2</text>
+  </g>
+
+  <!-- footer -->
+  <text x="960" y="1000" text-anchor="middle" fill="#666666" font-size="26" letter-spacing="2">SOLIDITY · REACTIVE NETWORK · FOUNDRY · 38 TESTS</text>
+</svg>
